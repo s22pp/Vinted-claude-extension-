@@ -65,7 +65,8 @@ export type MarketplaceErrorCode =
   | 'NO_VINTED_TAB'
   | 'EDIT_FORM'
   | 'NOT_APPLIED'
-  | 'WRITE_COOLDOWN';
+  | 'WRITE_COOLDOWN'
+  | 'WRITES_OFF';
 
 export class MarketplaceError extends Error {
   constructor(

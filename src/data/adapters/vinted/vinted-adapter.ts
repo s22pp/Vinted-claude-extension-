@@ -11,6 +11,7 @@ export { templateFromObserved, visitSearchPage } from './search-page';
 import type { MarketCandidate } from '@/domain/entities';
 import { db } from '../../db';
 import { syncProfile } from '../../profile-sync';
+import { WRITES_OFF_DETAIL, writeGate } from '../../write-gate';
 import { profileFromUser } from '@/intelligence/profile';
 
 /**
@@ -59,6 +60,8 @@ export async function ensureVintedTab(): Promise<{ tabId: number; created: boole
  * that very moment (a heavy Vinted page, a slow computer). A read is sent again; a write only if it never arrived.
  */
 export async function sendToVinted<T>(msg: EraMessage, kind: 'read' | 'write'): Promise<T> {
+  // ERA Shield: a write fails here at once while writes are off (the budget refuses it again in the Vinted tab).
+  if (kind === 'write' && (await writeGate()) !== 'ON') throw new MarketplaceError('WRITES_OFF', WRITES_OFF_DETAIL);
   for (let attempt = 0; ; attempt++) {
     const { tabId } = await ensureVintedTab();
     try {

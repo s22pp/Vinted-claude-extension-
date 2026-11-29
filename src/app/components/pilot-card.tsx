@@ -1,4 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { useWriteGate } from './exec-mode';
 import { useEffect, useState } from 'react';
 import type { BudgetStatus, EraMessage } from '@/data/adapters/vinted/protocol';
 import { AUTO_FLOOR, MANUAL_FLOOR, SESSION_CALLS, isUnlimited } from '@/data/budget-plan';
@@ -24,6 +25,7 @@ import { RoundLive } from './round-live';
 export type AgentKey = 'offers' | 'fav' | 'delivered' | 'replies';
 
 export function PilotCard({ auto, onAll, onAgent }: { auto: AutoConfig; onAll: () => Promise<void>; onAgent: (k: AgentKey, on: boolean) => Promise<void> }) {
+  const gate = useWriteGate();
   const { t, dateLong } = useI18n();
   const toast = useToast();
   const stored = useLiveQuery(() => repo.getSetting<Partial<PilotConfig> | null>(PILOT_KEY, null), []);
@@ -107,6 +109,12 @@ export function PilotCard({ auto, onAll, onAgent }: { auto: AutoConfig; onAll: (
   return (
     <Card className="span-12" title={t('pilot.title')} hint={t('pilot.hint')} icon="repost" tone="violet">
       <div className="stack-4" data-testid="pilot">
+        {/* ERA Shield off: the Pilote may run its rounds, it sends nothing — said here, with the way to allow it. */}
+        {gate === 'OFF' && (
+          <p className="t-small" style={{ color: 'var(--amber)' }} data-testid="pilot-writes-off">
+            {t('shield.pilotOff')} <a href="#/settings">{t('shield.allow')} →</a>
+          </p>
+        )}
         {/* The master switch, the next round, and « everything to ERA ». */}
         <div className="pilot-switch" data-on={cfg.enabled}>
           <label htmlFor="pilot-on" className="row" style={{ gap: 16, alignItems: 'center', cursor: 'pointer' }}>

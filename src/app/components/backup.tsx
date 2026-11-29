@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
-import { type Backup, exportBackup, parseBackup, restoreBackup } from '@/data/backup';
+import { type Backup, exportBackup, parseBackup, restoreBackup, verifyBackup } from '@/data/backup';
 import { db } from '@/data/db';
 import { repo } from '@/data/repo';
 import { useI18n } from '@/i18n';
@@ -44,6 +44,9 @@ export function BackupCard() {
     const r = parseBackup(await f.text());
     if (file.current) file.current.value = '';
     if (!r.ok) return toast('error', t('backup.invalid'), t(`backup.why.${r.reason}`));
+    // The seal and the keys are checked before the confirmation: a damaged file is refused before anything is offered.
+    const check = await verifyBackup(db, r.backup);
+    if (!check.ok) return toast('error', t('backup.invalid'), t(`backup.why.${check.reason}`));
     setPending(r.backup);
   };
   const restore = async () => {

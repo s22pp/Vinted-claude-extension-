@@ -49,10 +49,12 @@ export async function fakeLabelServer(): Promise<() => Promise<void>> {
   return () => new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-export const test = base.extend<{ extPath: string; context: BrowserContext; extId: string; base: string }>({
+export const test = base.extend<{ extPath: string; vintedWrites: 'ON' | 'OFF'; context: BrowserContext; extId: string; base: string }>({
   // The extension's folder: the build, or a copy a test changes (updates without a ZIP).
   extPath: [EXT, { option: true }],
-  context: async ({ extPath }, use) => {
+  // ERA Shield: off in a fresh install; the tests that drive the fake Vinted turn it on, as the seller would once.
+  vintedWrites: ['ON', { option: true }],
+  context: async ({ extPath, vintedWrites }, use) => {
     const context = await chromium.launchPersistentContext('', {
       ...(BROWSER ? { executablePath: BROWSER } : { channel: 'chromium' }),
       headless: true,
@@ -70,6 +72,24 @@ export const test = base.extend<{ extPath: string; context: BrowserContext; extI
         `--ignore-certificate-errors-spki-list=${LABEL_CERT.spki}`,
       ],
     });
+    if (vintedWrites === 'ON') {
+      const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 30_000 }));
+      // A worker just registered may not have its extension APIs yet: tried again for a few seconds.
+      type Ext = { chrome?: { storage?: { local: { set(v: object): Promise<void> } } } };
+      for (let i = 0; ; i++) {
+        const done = await sw
+          .evaluate(async () => {
+            const ext = (globalThis as unknown as Ext).chrome;
+            if (!ext?.storage) return false;
+            await ext.storage.local.set({ eraVintedWrites: 'ON' });
+            return true;
+          })
+          .catch(() => false);
+        if (done) break;
+        if (i >= 60) throw new Error('fixture: the extension service worker never exposed chrome.storage');
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
     await use(context);
     await context.close();
   },

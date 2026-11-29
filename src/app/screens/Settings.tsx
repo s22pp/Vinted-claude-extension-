@@ -17,7 +17,7 @@ import { RefreshSettings } from '../components/refresh-settings';
 import { OverlaySettings, RepliesSettings } from '../components/overlay-settings';
 import { DiagnosticCard, IntegrationsCard, SellerIdentityCard } from '../components/settings-cards';
 import { go, useEra } from '../state';
-import { ExecModeSwitch } from '../components/exec-mode';
+import { ExecModeSwitch, WriteGateSwitch } from '../components/exec-mode';
 import { RepostWaitSetting } from '../components/repost-now';
 import { isUnlimited } from '@/data/budget-plan';
 import { db } from '@/data/db';
@@ -160,6 +160,7 @@ export function Settings() {
                 </div>
                 <Sparkline data={readings} color="var(--glacier)" height={24} label={t('settings.sourceActivityAria', { n: readTotal })} />
               </div>
+              <WriteGateSwitch />
               <ExecModeSwitch />
               <RepostWaitSetting />
               {budget && (

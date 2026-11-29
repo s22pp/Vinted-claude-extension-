@@ -2533,3 +2533,57 @@ test('« Relance déblocage trésorerie »: a parcel delivered 30 h ago, the ord
   // Once per sale: it leaves the list.
   await expect(page.getByTestId('cash-nudges').locator('.nudge-row')).toHaveCount(0);
 });
+
+test.describe('ERA Shield', () => {
+  test.use({ vintedWrites: 'OFF' });
+  test('a fresh install writes nothing on Vinted: the import reads, a message is refused before it leaves, and the switch in Réglages lets it through', async ({ context, base }) => {
+    test.setTimeout(120_000);
+    const day = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
+    const calls = await fakeVinted(context, {
+      loggedIn: true,
+      orders: [{ title: 'Jean Levi’s 501 W32', price: { amount: '30.0' }, date: day(3), status: 'Colis livré', conversation_id: 9401, transaction_id: 7401 }],
+    });
+    const page = await context.newPage();
+    await page.goto(`${base}#/settings`);
+    await expect(page.getByTestId('write-gate')).toContainText('Actions sur Vinted · désactivées');
+    // Reading is never gated: the import goes through.
+    await page.getByRole('button', { name: /Importer mon stock Vinted|Actualiser/ }).first().click();
+    await expect(page.getByText(/nouveaux articles/)).toBeVisible({ timeout: 40_000 });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open('era-intelligence');
+          req.onsuccess = () => {
+            const tx = req.result.transaction('sales', 'readwrite');
+            const store = tx.objectStore('sales');
+            store.openCursor().onsuccess = (e) => {
+              const c = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+              if (!c) return;
+              if (c.value.vintedConversationId === '9401') c.update({ ...c.value, vintedStatusSince: Date.now() - 30 * 3_600_000 });
+              c.continue();
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+    );
+    await page.goto(`${base}#/parcels`);
+    await page.reload();
+    const row = page.getByTestId('cash-nudges').locator('.nudge-row');
+    await expect(row).toHaveCount(1);
+    const writes = () => calls.filter((c) => c.method !== 'GET');
+    await row.getByRole('button', { name: 'Envoyer' }).click();
+    await expect(page.getByText('Actions sur Vinted désactivées').first()).toBeVisible({ timeout: 20_000 });
+    expect(writes()).toEqual([]);
+    // Not sent: still offered.
+    await expect(page.getByTestId('cash-nudges').locator('.nudge-row')).toHaveCount(1);
+    // The seller allows it once, in Réglages: the same click now sends one message.
+    await page.goto(`${base}#/settings`);
+    await page.getByTestId('write-gate').getByRole('switch').click();
+    await expect(page.getByTestId('write-gate')).toContainText('Actions sur Vinted · activées');
+    await page.goto(`${base}#/parcels`);
+    await page.getByTestId('cash-nudges').locator('.nudge-row').getByRole('button', { name: 'Envoyer' }).click();
+    await expect(page.getByText('Relance envoyée')).toBeVisible({ timeout: 40_000 });
+    expect(writes().map((w) => `${w.method} ${w.path}`)).toEqual(['POST /api/v2/conversations/9401/replies']);
+  });
+});

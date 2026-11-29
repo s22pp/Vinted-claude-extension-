@@ -37,6 +37,7 @@ import { repo } from '@/data/repo';
 import { AUTO_FLOOR, MANUAL_FLOOR, autoAllowed } from '@/data/budget-plan';
 import { journal } from '@/data/journal';
 import { syncProfile } from '@/data/profile-sync';
+import { WRITES_OFF_DETAIL, gateAllows, writeGate } from '@/data/write-gate';
 
 /**
  * The service worker holds no state in memory: it can be killed at any time. Budgets live in
@@ -204,7 +205,8 @@ async function onRefreshAlarm(): Promise<void> {
 /** The listing edit in progress (price or description): one at a time, each from a single user click. */
 let editing: Promise<unknown> | null = null;
 
-function runPriceEdit(platformListingId: string, cents: number, itemId: string): Promise<PriceEditResult> {
+async function runPriceEdit(platformListingId: string, cents: number, itemId: string): Promise<PriceEditResult> {
+  if ((await writeGate()) !== 'ON') return { ok: false, code: 'WRITES_OFF', detail: WRITES_OFF_DETAIL };
   if (editing) return Promise.resolve({ ok: false, code: 'WRITE_COOLDOWN', detail: 'une modification est déjà en cours' });
   const run = afterImportReads(() =>
     applyPriceOnVinted(platformListingId, cents, itemId, (stage) =>
@@ -223,7 +225,8 @@ function runPriceEdit(platformListingId: string, cents: number, itemId: string):
 }
 
 /** A description replaced on Vinted: same lock as the price, never during another Vinted operation. */
-function runDescEdit(platformListingId: string, text: string, expectBefore?: string): Promise<DescEditResult> {
+async function runDescEdit(platformListingId: string, text: string, expectBefore?: string): Promise<DescEditResult> {
+  if ((await writeGate()) !== 'ON') return { ok: false, code: 'WRITES_OFF', detail: WRITES_OFF_DETAIL };
   if (vintedBusy()) return Promise.resolve({ ok: false, code: 'WRITE_COOLDOWN', detail: 'une autre opération Vinted est en cours' });
   const run = afterImportReads(() => applyDescriptionOnVinted(platformListingId, text, expectBefore))
     .catch((e): DescEditResult => {
@@ -238,7 +241,8 @@ function runDescEdit(platformListingId: string, text: string, expectBefore?: str
 }
 
 /** A title or description changed by an operation: same lock, never during another Vinted operation. */
-function runTextEdit(platformListingId: string, field: TextField, op: TextOp): Promise<TextEditResult> {
+async function runTextEdit(platformListingId: string, field: TextField, op: TextOp): Promise<TextEditResult> {
+  if ((await writeGate()) !== 'ON') return { ok: false, code: 'WRITES_OFF', detail: WRITES_OFF_DETAIL };
   if (vintedBusy()) return Promise.resolve({ ok: false, code: 'WRITE_COOLDOWN', detail: 'une autre opération Vinted est en cours' });
   const run = afterImportReads(() => applyTextOnVinted(platformListingId, field, op))
     .catch((e): TextEditResult => {
@@ -710,7 +714,12 @@ export default defineBackground(() => {
     const BUSY = 'une autre opération Vinted est en cours';
     switch (msg.type) {
       case 'era:budget:reserve':
-        return answer(budget.reserve(budget.useOf(msg.path, msg.method)), () => ({ ok: false, code: 'UNAVAILABLE' }));
+        // ERA Shield: a write (any method but GET) leaves only when the seller turned writes on — checked here, where
+        // every call the Vinted tab makes is reserved, so no route can write around it.
+        return answer(
+          writeGate().then((gate) => (gateAllows(msg.method, gate) ? budget.reserve(budget.useOf(msg.path, msg.method)) : { ok: false as const, code: 'WRITES_OFF' as const })),
+          () => ({ ok: false, code: 'UNAVAILABLE' }),
+        );
       case 'era:budget:report':
         return answer(budget.report(msg.status, typeof msg.retryAfterMs === 'number' ? msg.retryAfterMs : null).then(() => ({ ok: true })), unavailable);
       case 'era:profile':
