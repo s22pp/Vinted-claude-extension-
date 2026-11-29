@@ -73,22 +73,13 @@ export const test = base.extend<{ extPath: string; vintedWrites: 'ON' | 'OFF'; c
       ],
     });
     if (vintedWrites === 'ON') {
-      const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 30_000 }));
-      // A worker just registered may not have its extension APIs yet: tried again for a few seconds.
+      // Set from ERA's own pages as they open (never by attaching to the service worker, which would change how its
+      // requests are routed in the tests): the switch is on before the seller's first click.
       type Ext = { chrome?: { storage?: { local: { set(v: object): Promise<void> } } } };
-      for (let i = 0; ; i++) {
-        const done = await sw
-          .evaluate(async () => {
-            const ext = (globalThis as unknown as Ext).chrome;
-            if (!ext?.storage) return false;
-            await ext.storage.local.set({ eraVintedWrites: 'ON' });
-            return true;
-          })
-          .catch(() => false);
-        if (done) break;
-        if (i >= 60) throw new Error('fixture: the extension service worker never exposed chrome.storage');
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      await context.addInitScript(() => {
+        const ext = (globalThis as unknown as Ext).chrome;
+        if (location.protocol === 'chrome-extension:' && ext?.storage) void ext.storage.local.set({ eraVintedWrites: 'ON' });
+      });
     }
     await use(context);
     await context.close();
