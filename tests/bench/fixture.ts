@@ -9,13 +9,13 @@ import type { EraInputs } from '@/app/era-data';
  * A seller a year into ERA: 300 articles in stock, 400 sold, two imports a day for 60 days on each live listing
  * (≈ 36 000 observations), a market analysis on 3 listings out of 4. Test data only — for timing the engines.
  */
-export function bigInputs(now = Date.UTC(2026, 8, 28, 12)): EraInputs {
-  const ds = generateDemoDataset(now, { soldCount: 400, stockCount: 300, seed: 7 });
+export function bigInputs(now = Date.UTC(2026, 8, 28, 12), { stock = 300, sold = 400, readsPerListing = 120 } = {}): EraInputs {
+  const ds = generateDemoDataset(now, { soldCount: sold, stockCount: stock, seed: 7 });
   const observations: ListingObservation[] = [...ds.observations];
   const live = ds.listings.filter((l) => l.status === 'ACTIVE' || l.status === 'RESERVED');
   for (const l of live) {
-    for (let k = 0; k < 120; k++) {
-      const at = now - (120 - k) * (DAY / 2);
+    for (let k = 0; k < readsPerListing; k++) {
+      const at = now - (readsPerListing - k) * (DAY / 2);
       if (at < l.listedAt) continue;
       observations.push({ id: `b_${l.id}_${k}`, listingId: l.id, inventoryItemId: l.inventoryItemId, at, priceCents: l.priceCents, views: k * 2, favorites: Math.floor(k / 20), provenance: 'OBSERVED' });
     }
