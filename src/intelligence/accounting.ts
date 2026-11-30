@@ -31,7 +31,7 @@ export interface LedgerSale {
 /** Livre des recettes: completed sales of the year, oldest first. Refunded sales are money given back: excluded. */
 export function salesLedger(sales: readonly SaleView[], year: number, invoices: ReadonlyMap<string, string> = new Map()): LedgerSale[] {
   return sales
-    .filter((s) => s.sale.status !== 'REFUNDED' && yearOf(s.sale.soldAt) === year)
+    .filter((s) => s.sale.status === 'COMPLETED' && yearOf(s.sale.soldAt) === year)
     .sort((a, b) => a.sale.soldAt - b.sale.soldAt)
     .map((s) => ({
       saleId: s.sale.id,
@@ -100,7 +100,7 @@ export interface YearSummary {
 
 export function yearSummary(sales: readonly SaleView[], views: readonly ItemView[], year: number): YearSummary {
   const inYear = sales.filter((s) => yearOf(s.sale.soldAt) === year);
-  const done = inYear.filter((s) => s.sale.status !== 'REFUNDED');
+  const done = inYear.filter((s) => s.sale.status === 'COMPLETED');
   const refunded = inYear.filter((s) => s.sale.status === 'REFUNDED');
   const revenue = done.reduce((a, s) => a + s.sale.salePriceCents, 0);
   const reg = purchasesRegister(views, year);
@@ -218,7 +218,7 @@ export function presetAmount(rows: readonly { date: number; amountCents: number;
 
 /** « #001 »: the sale's number in the archive, every completed sale counted from the first one ever (stable). */
 export function archiveRefs(sales: readonly SaleView[]): Map<string, string> {
-  const done = sales.filter((s) => s.sale.status !== 'REFUNDED').sort((a, b) => a.sale.soldAt - b.sale.soldAt || a.sale.id.localeCompare(b.sale.id));
+  const done = sales.filter((s) => s.sale.status === 'COMPLETED').sort((a, b) => a.sale.soldAt - b.sale.soldAt || a.sale.id.localeCompare(b.sale.id));
   return new Map(done.map((s, i) => [s.sale.id, `#${String(i + 1).padStart(3, '0')}`]));
 }
 
@@ -245,7 +245,7 @@ export function accountingCsv(sales: readonly SaleView[], year: number, expenses
   let saleSum = 0;
   let profitSum = 0;
   let partial = false;
-  const yearSales = sales.filter((s) => s.sale.status !== 'REFUNDED' && yearOf(s.sale.soldAt) === year).sort((a, b) => a.sale.soldAt - b.sale.soldAt || a.sale.id.localeCompare(b.sale.id));
+  const yearSales = sales.filter((s) => s.sale.status === 'COMPLETED' && yearOf(s.sale.soldAt) === year).sort((a, b) => a.sale.soldAt - b.sale.soldAt || a.sale.id.localeCompare(b.sale.id));
   for (const s of yearSales) {
     const { itemCents, feesCents } = costParts(s);
     cumul += s.sale.salePriceCents;

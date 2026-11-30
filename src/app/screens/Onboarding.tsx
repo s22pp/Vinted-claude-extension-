@@ -37,7 +37,7 @@ export function Onboarding() {
   const finish = async () => {
     await repo.setSetting('onboardingDone', true);
     setS(0);
-    go('today');
+    go('flow');
   };
   const Art = ART[step]!;
 

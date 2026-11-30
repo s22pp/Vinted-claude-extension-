@@ -1,6 +1,7 @@
 import { CATEGORIES, CONDITIONS, type Category, type Condition, type ItemStatus } from '@/domain/entities';
 import { parseMoneyInput } from '@/domain/money';
 import { categoriesInTitle, normalizeText } from '@/intelligence/normalize';
+import type { JsonInventoryRow } from './import-json';
 
 /** Minimal RFC-4180 CSV parser; auto-detects `;` (French Excel) vs `,`. */
 export function parseCsv(text: string): string[][] {
@@ -51,6 +52,7 @@ const HEADERS: Record<string, string[]> = {
   listedAt: ['date publication', 'date_publication', 'publie le', 'listed at'],
   status: ['statut', 'status', 'etat annonce'],
   url: ['url', 'lien', 'link'],
+  sku: ['sku', 'reference', 'ref'],
 };
 
 const CONDITION_WORDS: [RegExp, Condition][] = [
@@ -61,7 +63,20 @@ const CONDITION_WORDS: [RegExp, Condition][] = [
   [/satisf/, 'SATISFACTORY'],
 ];
 
-function parseDate(raw: string): number | null {
+/** A category as written in a file: ERA's own code, else the words of the category and the title, else OTHER. */
+export function categoryFrom(raw: string, title: string): Category {
+  const catRaw = raw.toUpperCase();
+  return (CATEGORIES as readonly string[]).includes(catRaw) ? (catRaw as Category) : (categoriesInTitle(normalizeText(`${catRaw} ${title}`))[0] ?? 'OTHER');
+}
+
+/** A condition as written in a file: ERA's own code or Vinted's words; anything else stays unknown. */
+export function conditionFrom(raw: string): Condition | null {
+  const up = raw.toUpperCase();
+  return (CONDITIONS as readonly string[]).includes(up) ? (up as Condition) : (CONDITION_WORDS.find(([re]) => re.test(normalizeText(raw)))?.[1] ?? null);
+}
+
+/** "12/03/2024", "12.03.24", or anything Date.parse reads; empty or unreadable = null. */
+export function parseDate(raw: string): number | null {
   const s = raw.trim();
   if (!s) return null;
   const fr = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
@@ -103,6 +118,10 @@ export interface CsvItem {
   favorites: number | null;
   url: string | null;
   status: ItemStatus | null;
+  /** ERA's reference (« E1C4G ») when the sheet has a column for it. */
+  sku: string | null;
+  /** The sheet gave one of ERA's category codes (else the category is inferred from its words and the title). */
+  categoryGiven: boolean;
 }
 
 export function mapCsv(rows: string[][]): { items: CsvItem[]; skipped: number } {
@@ -125,12 +144,9 @@ export function mapCsv(rows: string[][]): { items: CsvItem[]; skipped: number } 
       skipped++;
       continue;
     }
-    const catRaw = get(r, 'category').toUpperCase();
-    const category: Category = (CATEGORIES as readonly string[]).includes(catRaw) ? (catRaw as Category) : (categoriesInTitle(normalizeText(`${catRaw} ${title}`))[0] ?? 'OTHER');
-    const condRaw = normalizeText(get(r, 'condition'));
-    const condition = (CONDITIONS as readonly string[]).includes(get(r, 'condition').toUpperCase())
-      ? (get(r, 'condition').toUpperCase() as Condition)
-      : (CONDITION_WORDS.find(([re]) => re.test(condRaw))?.[1] ?? null);
+    const categoryRaw = get(r, 'category');
+    const category = categoryFrom(categoryRaw, title);
+    const condition = conditionFrom(get(r, 'condition'));
     const money = (k: keyof typeof HEADERS) => {
       const v = parseMoneyInput(get(r, k));
       return v === undefined ? null : v;
@@ -152,7 +168,33 @@ export function mapCsv(rows: string[][]): { items: CsvItem[]; skipped: number } 
       favorites: parseIntOrNull(get(r, 'favorites')),
       url: get(r, 'url') || null,
       status: STATUS_WORDS.find(([re]) => re.test(normalizeText(get(r, 'status'))))?.[1] ?? null,
+      sku: get(r, 'sku').toUpperCase() || null,
+      categoryGiven: category === categoryRaw.toUpperCase(),
     });
   }
   return { items, skipped };
+}
+
+/**
+ * The sheet's lines as inventory rows for `EraRepository.mergeInventory`: the same merge as a JSON inventory (one
+ * transaction, matched by reference then title, a known cost never replaced), so importing the same sheet twice adds
+ * nothing. The listing columns only shape an article the merge creates.
+ */
+export function csvInventoryRows(items: readonly CsvItem[]): JsonInventoryRow[] {
+  return items.map((it, index) => ({
+    index,
+    id: null,
+    sku: it.sku,
+    title: it.title,
+    costCents: it.purchasePriceCents,
+    brand: it.brand,
+    model: it.model,
+    category: it.category,
+    categoryGiven: it.categoryGiven,
+    size: it.size,
+    condition: it.condition,
+    purchaseDate: it.purchaseDate,
+    purchaseSource: it.purchaseSource,
+    listing: { priceCents: it.priceCents, listedAt: it.listedAt, views: it.views, favorites: it.favorites, url: it.url, status: it.status },
+  }));
 }

@@ -16,6 +16,9 @@ it('dashboard state on 10 000 articles', () => {
   const layer = computeIntel(core, input);
   time('10k · core layer (articles, listings, sales changed)', () => computeCore(input), 7, 2);
   time('10k · intel layer (analyses, observations changed)', () => computeIntel(core, input), 7, 2);
+  // The line above reuses one observations array, so its grouping by listing is cached after the first call; a new
+  // import gives a new array and the grouping is redone once: this is that cost.
+  time('10k · intel layer, observations re-read (grouping redone)', () => computeIntel(core, { ...input, observations: input.observations!.slice() }), 7, 2);
   time('10k · derived layer only (a sheet saved, a decision taken)', () => computeDerived(core, layer, { ...input, ready: true }), 7, 2);
   const mem = process.memoryUsage();
   console.log(`heap used ${(mem.heapUsed / 1e6).toFixed(0)} MB · rss ${(mem.rss / 1e6).toFixed(0)} MB`);

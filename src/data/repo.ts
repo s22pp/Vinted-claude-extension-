@@ -19,14 +19,27 @@ import { type Cents, eurText } from '@/domain/money';
 import { DAY } from '@/domain/time';
 import { isLiveListing, listingStatusOf } from '@/domain/status';
 import { type ComparableAnalysis, type ComparableSubject, WIDEN_BELOW, analyzeComparables, brandFromResults, buildQueries, widerQueries } from '@/intelligence/comparables';
-import { isUnknownBrand } from '@/intelligence/normalize';
+import { brandDisplay, brandInTitle, isUnknownBrand, normalizeText } from '@/intelligence/normalize';
+import { skuOf } from '@/intelligence/listing';
 import { relistTitle } from '@/intelligence/workshop';
 import type { LotLine } from '@/intelligence/lot';
 import { resolvePrediction } from '@/intelligence/learning';
 import type { MarketplaceAdapter, SearchResult } from './adapters/marketplace';
 import { type EraDatabase, type InvoiceRow, db as defaultDb, uid } from './db';
+import type { JsonInventoryRow } from './import-json';
 
 export type DataMode = 'empty' | 'demo' | 'real';
+
+/** What an inventory file did. created + updated + unchanged = the file's elements; conflicts are among the matched. */
+export interface InventoryMergeResult {
+  created: number;
+  /** Matched, and something ERA did not know was filled (a cost, a brand, a size…). */
+  updated: number;
+  /** Matched, nothing to change. */
+  unchanged: number;
+  /** A cost in the file differs from the one ERA has: ERA's is kept, the file's ignored, the seller decides. */
+  conflicts: { index: number; itemId: string; title: string; keptCents: number; fileCents: number }[];
+}
 
 export class EraRepository {
   constructor(readonly db: EraDatabase = defaultDb) {}
@@ -212,6 +225,157 @@ export class EraRepository {
     await this.track('inventory_imported');
     if (input.purchasePriceCents !== null) await this.track('first_cost_entered');
     return id;
+  }
+
+  /**
+   * An inventory file (import-json) merged into the stock, in ONE transaction: all of it or nothing. Each element is
+   * matched — never a second copy of an article — the way ERA already recognises its articles:
+   *  1. ERA's own keys: the article's id, then its reference (skuOf, the « E1C4G » the Vinted import links by) when
+   *     only one article carries it;
+   *  2. then the exact title (normalizeText, as the Vinted import matches sold orders), one article per element. The
+   *     same title several times (three « Jean 501 »): an element with a cost goes first to the article with that same
+   *     cost, then to one whose cost is unknown, then the rest in the order the articles were created.
+   * Demo articles are never matched nor touched. On a matched article only what ERA does not know is filled: a known
+   * cost is never emptied by an element without one, nor replaced by a different one (a conflict, reported, ERA's
+   * kept). Importing the same file again changes nothing.
+   */
+  async mergeInventory(rows: readonly JsonInventoryRow[], now = Date.now()): Promise<InventoryMergeResult> {
+    const result: InventoryMergeResult = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
+    let costWritten = false;
+    // Activation tracking inside too: a failure anywhere leaves nothing written, as the seller is told.
+    await this.db.transaction('rw', [this.db.items, this.db.listings, this.db.events, this.db.settings, this.db.activation], async () => {
+      const real = (await this.db.items.filter((i) => !i.isDemo).toArray()).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const groupBy = (key: (i: InventoryItem) => string) => {
+        const m = new Map<string, InventoryItem[]>();
+        for (const i of real) {
+          const k = key(i);
+          const g = m.get(k);
+          if (g) g.push(i);
+          else m.set(k, [i]);
+        }
+        return m;
+      };
+      const byId = new Map(real.map((i) => [i.id, i]));
+      const bySku = groupBy((i) => skuOf(i.id));
+      const byTitle = groupBy((i) => normalizeText(i.title));
+      const taken = new Set<string>();
+      const match: (InventoryItem | undefined)[] = rows.map(() => undefined);
+      const take = (k: number, it: InventoryItem | undefined) => {
+        if (match[k] || !it || taken.has(it.id)) return;
+        taken.add(it.id);
+        match[k] = it;
+      };
+      for (const [k, r] of rows.entries()) if (r.id) take(k, byId.get(r.id));
+      for (const [k, r] of rows.entries()) {
+        const same = r.sku ? bySku.get(r.sku.toUpperCase()) : undefined;
+        if (same?.length === 1) take(k, same[0]);
+      }
+      const titleKeys = rows.map((r) => normalizeText(r.title));
+      const byTitleWhere = (k: number, ok: (i: InventoryItem) => boolean) => take(k, byTitle.get(titleKeys[k]!)?.find((i) => !taken.has(i.id) && ok(i)));
+      for (const [k, r] of rows.entries()) if (r.costCents !== null) byTitleWhere(k, (i) => i.purchasePriceCents === r.costCents);
+      for (const [k, r] of rows.entries()) if (r.costCents !== null) byTitleWhere(k, (i) => i.purchasePriceCents === null);
+      for (const k of rows.keys()) byTitleWhere(k, () => true);
+
+      const puts: InventoryItem[] = [];
+      const listings: Listing[] = [];
+      const events: DomainEvent[] = [];
+      for (const [k, r] of rows.entries()) {
+        const it = match[k];
+        if (!it) {
+          const id = uid('item');
+          const guess = r.brand ? null : brandInTitle(r.title);
+          // A spreadsheet line with a price is a listed article, as « Ajouter » makes it (addItem); else a draft.
+          const l = r.listing;
+          const status: ItemStatus = l ? (l.status ?? (l.priceCents !== null ? 'LISTED' : 'DRAFT')) : 'DRAFT';
+          puts.push(
+            validItem({
+              id,
+              title: r.title,
+              brand: r.brand ?? (guess ? brandDisplay(guess) : 'Inconnue'),
+              model: r.model,
+              category: r.category,
+              gender: null,
+              size: r.size,
+              condition: r.condition,
+              material: null,
+              era: null,
+              photoUrl: null,
+              purchasePriceCents: r.costCents,
+              costDetail: null,
+              purchaseDate: r.purchaseDate,
+              purchaseSource: r.purchaseSource,
+              status,
+              createdAt: now,
+              updatedAt: now,
+              meta: {
+                brand: { p: r.brand ? 'USER_PROVIDED' : guess ? 'INFERRED' : 'UNKNOWN', at: now },
+                category: { p: r.categoryGiven ? 'USER_PROVIDED' : 'INFERRED', at: now },
+                ...(r.costCents !== null ? { purchasePriceCents: { p: 'USER_PROVIDED' as const, at: now } } : {}),
+              },
+              isDemo: false,
+            }),
+          );
+          events.push(this.event({ type: 'ITEM_ACQUIRED', at: r.purchaseDate ?? now, inventoryItemId: id, listingId: null, data: { cost: r.costCents }, provenance: 'USER_PROVIDED' }));
+          if (l && l.priceCents !== null) {
+            const listing: Listing = {
+              id: uid('listing'),
+              inventoryItemId: id,
+              platform: 'vinted',
+              platformListingId: null,
+              url: l.url,
+              title: r.title,
+              priceCents: l.priceCents,
+              views: l.views,
+              favorites: l.favorites,
+              listedAt: l.listedAt ?? now,
+              removedAt: null,
+              soldAt: status === 'SOLD' ? now : null,
+              status: status === 'DRAFT' ? 'ACTIVE' : listingStatusOf(status),
+              lastObservedAt: l.views !== null ? now : null,
+              isDemo: false,
+            };
+            listings.push(listing);
+            events.push(this.event({ type: 'LISTING_PUBLISHED', at: listing.listedAt, inventoryItemId: id, listingId: listing.id, data: { price: l.priceCents }, provenance: 'USER_PROVIDED' }));
+          }
+          result.created++;
+          if (r.costCents !== null) costWritten = true;
+          continue;
+        }
+        const patch: Partial<InventoryItem> = {};
+        const meta = { ...it.meta };
+        const known = it.purchasePriceCents;
+        if (r.costCents !== null && known === null) {
+          // Unknown until now: the file's cost fills it, as if typed (the total replaces no breakdown: there is none).
+          Object.assign(patch, { purchasePriceCents: r.costCents, costDetail: null });
+          meta.purchasePriceCents = { p: 'USER_PROVIDED', at: now };
+          events.push(this.event({ type: 'COST_ENTERED', at: now, inventoryItemId: it.id, listingId: null, data: { cost: r.costCents, source: 'json_import' }, provenance: 'USER_PROVIDED' }));
+          costWritten = true;
+        } else if (r.costCents !== null && known !== null && known !== r.costCents) {
+          result.conflicts.push({ index: r.index, itemId: it.id, title: it.title, keptCents: known, fileCents: r.costCents });
+        }
+        // Everything else, only where ERA knows nothing yet (never overwritten).
+        if (r.brand && isUnknownBrand(it.brand)) {
+          patch.brand = r.brand;
+          meta.brand = { p: 'USER_PROVIDED', at: now };
+        }
+        if (r.model && !it.model) patch.model = r.model;
+        if (r.size && !it.size) patch.size = r.size;
+        if (r.condition && !it.condition) patch.condition = r.condition;
+        if (r.purchaseDate !== null && it.purchaseDate === null) patch.purchaseDate = r.purchaseDate;
+        if (r.purchaseSource && !it.purchaseSource) patch.purchaseSource = r.purchaseSource;
+        if (Object.keys(patch).length) {
+          puts.push({ ...it, ...patch, meta, updatedAt: now });
+          result.updated++;
+        } else result.unchanged++;
+      }
+      if (puts.length) await this.db.items.bulkPut(puts);
+      if (listings.length) await this.db.listings.bulkPut(listings);
+      if (events.length) await this.db.events.bulkPut(events);
+      if (result.created && (await this.getSetting<DataMode>('dataMode', 'empty')) === 'empty') await this.setSetting('dataMode', 'real');
+      if (result.created) await this.track('inventory_imported', now);
+      if (costWritten) await this.track('first_cost_entered', now);
+    });
+    return result;
   }
 
   async setPurchasePrice(itemId: string, cents: Cents | null, now = Date.now()): Promise<void> {

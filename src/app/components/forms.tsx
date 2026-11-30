@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { CATEGORIES, CONDITIONS, type Category, type Condition, type Gender } from '@/domain/entities';
 import { parseMoneyInput } from '@/domain/money';
-import { mapCsv, parseCsv } from '@/data/import-csv';
-import { repo } from '@/data/repo';
+// The file parsers load when a file is picked, not with the dashboard (its first load stays under its budget).
+const parsers = () => Promise.all([import('@/data/import-csv'), import('@/data/import-json')]);
+import { type InventoryMergeResult, repo } from '@/data/repo';
 import { useI18n } from '@/i18n';
 import { Drawer, Modal, useToast } from '@/ui/components/overlays';
 import { Button, Field, Input, Select, Stages } from '@/ui/components/primitives';
@@ -252,22 +253,55 @@ export function SaleModal({ open, onClose, itemId, suggested, date: initialDate 
   );
 }
 
+/** The same « Importer » for both files: a CSV as before, a JSON inventory merged into the stock (data/import-json). */
 export function ImportCsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const [stage, setStage] = useState<'READING' | 'MATCHING' | 'COMPLETE' | null>(null);
   const [result, setResult] = useState<{ n: number; skipped: number } | null>(null);
-  const onFile = async (f: File | undefined) => {
-    if (!f) return;
+  const [merged, setMerged] = useState<InventoryMergeResult | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const refuse = (msg: string) => {
+    setStage(null);
+    setRefusal(msg);
+    toast('error', t('import.json.refused'), msg);
+  };
+  const onJson = async (f: File, json: Awaited<ReturnType<typeof parsers>>[1]) => {
+    // Refused before it is even read: nothing past 10 Mo.
+    if (f.size > json.JSON_IMPORT_MAX_BYTES) return refuse(json.jsonImportMessage({ code: 'TOO_BIG' }, t));
     try {
       setStage('READING');
       const text = await f.text();
       setStage('MATCHING');
-      const { items, skipped } = mapCsv(parseCsv(text));
-      for (const it of items) await repo.addItem({ ...it });
+      const parsed = json.parseInventoryJson(text);
+      if (!parsed.ok) return refuse(json.jsonImportMessage(parsed.error, t));
+      const r = await repo.mergeInventory(parsed.rows);
+      setStage('COMPLETE');
+      setMerged(r);
+      toast('success', t('import.json.result', { ...r, conflicts: r.conflicts.length }));
+    } catch {
+      // One transaction: a failure leaves the stock as it was.
+      refuse(t('import.json.failed'));
+    }
+  };
+  const onFile = async (f: File | undefined) => {
+    if (!f) return;
+    setResult(null);
+    setMerged(null);
+    setRefusal(null);
+    try {
+      setStage('READING');
+      const [csv, json] = await parsers();
+      if (json.isJsonFile(f)) return await onJson(f, json);
+      const text = await f.text();
+      setStage('MATCHING');
+      const { items, skipped } = csv.mapCsv(csv.parseCsv(text));
+      // The same merge as a JSON inventory: one transaction, the same sheet twice adds nothing.
+      const r = await repo.mergeInventory(csv.csvInventoryRows(items));
       setStage('COMPLETE');
       setResult({ n: items.length, skipped });
-      toast('success', t('import.result', { n: items.length, skipped }));
+      setMerged(r);
+      toast('success', t('import.json.result', { ...r, conflicts: r.conflicts.length }));
     } catch {
       setStage(null);
       toast('error', t('import.error'));
@@ -279,17 +313,51 @@ export function ImportCsvModal({ open, onClose }: { open: boolean; onClose: () =
       onClose={() => {
         setStage(null);
         setResult(null);
+        setMerged(null);
+        setRefusal(null);
         onClose();
       }}
       title={t('import.title')}
     >
       <p className="t-muted t-small">{t('import.body')}</p>
+      <p className="t-muted t-small">{t('import.bodyJson')}</p>
       <label className="choice" style={{ justifyContent: 'center' }}>
-        <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
+        <input
+          type="file"
+          accept=".csv,text/csv,.json,application/json"
+          className="sr-only"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            // The same file can be picked again (a re-import changes nothing, and says so).
+            e.target.value = '';
+            void onFile(f);
+          }}
+        />
         <span className="btn btn--primary">{t('import.pick')}</span>
       </label>
       {stage && <Stages stages={['READING', 'MATCHING', 'COMPLETE']} current={stage} labelKey={(s) => t(`import.stage${s}`)} />}
       {result && <p className="t-small">{t('import.result', result)}</p>}
+      {refusal && (
+        <p className="t-small t-neg" role="alert" data-testid="import-refused">
+          {t('import.json.refused')} — {refusal}
+        </p>
+      )}
+      {merged && (
+        <div className="stack-3" data-testid="import-merged">
+          <p className="t-small">{t('import.json.result', { ...merged, conflicts: merged.conflicts.length })}</p>
+          {merged.conflicts.length > 0 && (
+            <>
+              <p className="t-small t-warn">{t('import.json.conflicts', { n: merged.conflicts.length })}</p>
+              <ul className="t-small">
+                {merged.conflicts.slice(0, 5).map((c) => (
+                  <li key={c.itemId}>{t('import.json.conflictLine', { title: c.title, cost: c.keptCents, amount: c.fileCents })}</li>
+                ))}
+              </ul>
+              {merged.conflicts.length > 5 && <p className="t-small t-faint">{t('import.json.more', { n: merged.conflicts.length - 5 })}</p>}
+            </>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

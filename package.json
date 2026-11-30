@@ -2,7 +2,7 @@
   "name": "era-intelligence",
   "description": "ERA Intelligence — cockpit de décision pour revendeurs Vinted",
   "private": true,
-  "version": "4.2.0",
+  "version": "4.4.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",
@@ -18,6 +18,7 @@
     "icons": "node scripts/build-icons.mjs",
     "check:build": "node scripts/check-build.mjs",
     "release": "wxt build && rm -rf extension && cp -r .output/chrome-mv3 extension && wxt zip",
+    "package": "bash scripts/package-release.sh",
     "perf": "vitest run --config vitest.perf.config.ts",
     "analyze": "ERA_ANALYZE=1 wxt build && node scripts/bundle-report.mjs",
     "qa:screens": "wxt build && playwright test --config tests/visual/playwright.config.ts"

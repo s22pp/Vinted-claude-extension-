@@ -77,7 +77,7 @@ export function EraDataProvider({ children }: { children: ReactNode }) {
 
 /* ── Hash router ─────────────────────────────────────────── */
 
-export type RouteName = 'today' | 'stock' | 'capital' | 'workshop' | 'accounting' | 'parcels' | 'invoice' | 'dossier' | 'report' | 'quality' | 'item' | 'market' | 'buy' | 'sales' | 'insights' | 'tools' | 'automations' | 'settings' | 'onboarding';
+export type RouteName = 'flow' | 'today' | 'stock' | 'capital' | 'workshop' | 'accounting' | 'parcels' | 'invoice' | 'dossier' | 'report' | 'quality' | 'item' | 'market' | 'buy' | 'sales' | 'insights' | 'tools' | 'automations' | 'settings' | 'onboarding';
 export interface Route {
   name: RouteName;
   id: string | null;
@@ -87,8 +87,8 @@ export interface Route {
 function parse(hash: string): Route {
   const [path = '', qs = ''] = hash.replace(/^#\/?/, '').split('#')[0]!.split('?');
   const [name, id] = path.split('/');
-  const known: RouteName[] = ['today', 'stock', 'capital', 'workshop', 'accounting', 'parcels', 'invoice', 'dossier', 'report', 'quality', 'item', 'market', 'buy', 'sales', 'insights', 'tools', 'automations', 'settings', 'onboarding'];
-  return { name: known.includes(name as RouteName) ? (name as RouteName) : 'today', id: id ?? null, query: new URLSearchParams(qs) };
+  const known: RouteName[] = ['flow', 'today', 'stock', 'capital', 'workshop', 'accounting', 'parcels', 'invoice', 'dossier', 'report', 'quality', 'item', 'market', 'buy', 'sales', 'insights', 'tools', 'automations', 'settings', 'onboarding'];
+  return { name: known.includes(name as RouteName) ? (name as RouteName) : 'flow', id: id ?? null, query: new URLSearchParams(qs) };
 }
 
 export function useRoute(): Route {

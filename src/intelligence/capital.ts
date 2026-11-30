@@ -2,7 +2,7 @@ import { type Cents, type MoneyMetric, sumMetric } from '@/domain/money';
 import { DAY } from '@/domain/time';
 import type { ItemView, SaleView } from './portfolio';
 import { nicheKey } from './seller-model';
-import { median, pushTo, quantile } from './stats';
+import { median, pushTo, quantile, sortedAsc } from './stats';
 
 export type AgeBucket = '0-30' | '30-60' | '60-90' | '90+';
 export const AGE_BUCKETS: AgeBucket[] = ['0-30', '30-60', '60-90', '90+'];
@@ -190,7 +190,7 @@ export function capitalSummary(views: readonly ItemView[], sales: readonly SaleV
     .sort((a, b) => b.yield30 - a.yield30)
     .slice(0, 5);
 
-  const held = stock.map((v) => v.daysHeld ?? 0).sort((a, b) => a - b);
+  const held = sortedAsc(stock.map((v) => v.daysHeld ?? 0));
   return {
     invested,
     costsExcludingShipping: stock.filter((v) => v.cost !== null && !v.costComplete).length,

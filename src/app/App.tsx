@@ -50,6 +50,7 @@ const Workshop = lazyScreen(() => import('./screens/Workshop').then((m) => m.Wor
 const Capital = lazyScreen(() => import('./screens/Capital').then((m) => m.Capital));
 const Quality = lazyScreen(() => import('./screens/Quality').then((m) => m.Quality));
 const Tools = lazyScreen(() => import('./screens/Tools').then((m) => m.Tools));
+const Flow = lazyScreen(() => import('./screens/Flow').then((m) => m.Flow));
 const Automations = lazyScreen(() => import('./screens/Automations').then((m) => m.Automations));
 
 // Most visited first.
@@ -210,6 +211,9 @@ function Router() {
       break;
     case 'settings':
       screen = <Settings />;
+      break;
+    case 'flow':
+      screen = <Flow />;
       break;
     default:
       screen = <Today />;

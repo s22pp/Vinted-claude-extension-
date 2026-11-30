@@ -1,0 +1,436 @@
+/* ERA Flux — the front door. Dense, keyboard-first; colour only where it means something (now / risk / money). */
+
+.flow {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 0 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Ask: the seller's intent, in words. */
+.flow__ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-sunken);
+  padding: 0 14px;
+  border-radius: 2px;
+  height: 56px;
+}
+.flow__ask:focus-within {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.flow__prompt {
+  font-family: var(--font-mono);
+  color: var(--text-3);
+  font-size: 20px;
+}
+.flow__ask input {
+  flex: 1;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  font: 400 17px/1.2 var(--font-sans);
+  min-width: 0;
+}
+.flow__ask input::placeholder {
+  color: var(--text-3);
+}
+.flow__clear {
+  background: none;
+  border: 0;
+  color: var(--text-2);
+  font: 500 12px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  padding: 6px;
+}
+.flow__clear:hover {
+  color: var(--text);
+}
+.flow__suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: -6px;
+}
+.flow__suggest button {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  border-radius: 2px;
+  padding: 6px 10px;
+  font: 400 13px/1 var(--font-sans);
+  cursor: pointer;
+}
+.flow__suggest button:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* The brief: the business in one sentence, each figure a filter. */
+.flow__brief {
+  margin: 6px 0 0;
+  font: 400 26px/1.35 var(--font-serif);
+  color: var(--text);
+  letter-spacing: -0.005em;
+  max-width: 62ch;
+}
+.flow__unknown {
+  color: var(--text-3);
+  font-size: 0.7em;
+}
+.flow__fig {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  border-bottom: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+.flow__fig:hover {
+  border-bottom-color: var(--text);
+}
+.flow__fig--now {
+  color: var(--amber);
+  border-bottom-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+
+/* The money map: capital by age, then cash back in 30 days. */
+.flow__map {
+  display: flex;
+  gap: 2px;
+  min-height: 64px;
+}
+.flow__band,
+.flow__cash {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  border: 0;
+  border-radius: 2px;
+  color: var(--text);
+  cursor: pointer;
+  flex-basis: 0;
+}
+.flow__band {
+  background: color-mix(in srgb, var(--emerald) 14%, var(--surface-sunken));
+  border-top: 2px solid var(--emerald);
+}
+.flow__band--30-60 {
+  background: color-mix(in srgb, var(--emerald) 6%, var(--surface-sunken));
+  border-top-color: color-mix(in srgb, var(--emerald) 55%, var(--amber));
+}
+.flow__band--60-90 {
+  background: color-mix(in srgb, var(--amber) 10%, var(--surface-sunken));
+  border-top-color: var(--amber);
+}
+.flow__band--90p {
+  background: color-mix(in srgb, var(--coral) 12%, var(--surface-sunken));
+  border-top-color: var(--coral);
+}
+.flow__band.is-on {
+  outline: 1px solid var(--text);
+}
+.flow__cash {
+  flex: 0 0 160px;
+  cursor: default;
+  background: var(--surface-sunken);
+  border-top: 2px solid var(--text-3);
+}
+.flow__band-k,
+.flow__band-n {
+  font: 500 11px/1.2 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flow__band-v {
+  font: 500 18px/1 var(--font-mono);
+  white-space: nowrap;
+}
+
+/* Plans answered to an intent. */
+.flow__plan {
+  border: 1px solid var(--border-strong);
+  border-left: 2px solid var(--violet);
+  padding: 14px 16px;
+  border-radius: 2px;
+  background: var(--surface-sunken);
+}
+.flow__plan-head {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: var(--text);
+}
+.flow__plan-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.flow__plan-lines li {
+  display: grid;
+  grid-template-columns: 1fr 90px 90px 190px;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  align-items: baseline;
+}
+.flow__plan-title {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow__plan-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+}
+.flow__goal {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* The queue. */
+.flow__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 500 11px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+  margin-top: 6px;
+}
+.flow__queue {
+  list-style: none;
+  margin: -10px 0 0;
+  padding: 0;
+}
+.flow__row {
+  border-bottom: 1px solid var(--border);
+  border-left: 2px solid transparent;
+  cursor: default;
+}
+.flow__row--now {
+  border-left-color: var(--amber);
+}
+.flow__row--today {
+  border-left-color: var(--coral);
+}
+.flow__row.is-sel {
+  background: var(--surface-hover);
+}
+.flow__line {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) 132px auto;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 12px 12px 14px;
+}
+.flow__stake {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: right;
+}
+.flow__stake .num {
+  font: 500 17px/1 var(--font-mono);
+}
+.flow__basis {
+  font: 500 10px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+.flow__what {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  min-width: 0;
+}
+.flow__verb {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.flow__title {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow__why {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow__tag {
+  white-space: nowrap;
+  font: 500 10px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--amber);
+}
+.flow__act {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.flow__detail {
+  padding: 0 14px 16px 158px;
+  display: grid;
+  gap: 12px;
+}
+.flow__reasons {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.flow__impact {
+  color: var(--text);
+}
+.flow__alt {
+  color: var(--text-3);
+}
+.flow__cost {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.flow__detail-foot {
+  display: flex;
+  gap: 6px;
+}
+.flow__explore {
+  border: 1px solid var(--border);
+  padding: 12px 14px;
+  display: grid;
+  gap: 12px;
+  border-radius: 2px;
+  justify-items: start;
+}
+.flow__slider {
+  display: grid;
+  grid-template-columns: 60px minmax(160px, 420px) 90px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.flow__slider input {
+  accent-color: var(--text);
+  width: 100%;
+}
+.flow__x-price {
+  font: 500 17px/1 var(--font-mono);
+  color: var(--text);
+}
+.flow__x {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  width: 100%;
+}
+.flow__x dt {
+  font: 500 10px/1 var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.flow__x dd {
+  margin: 0;
+  font-size: 14px;
+}
+.flow__empty {
+  color: var(--text-2);
+  padding: 24px 0;
+}
+.flow__keys {
+  margin: 4px 0 0;
+  font: 400 11px/1.4 var(--font-mono);
+  color: var(--text-3);
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 820px) {
+  .flow {
+    padding-top: 12px;
+  }
+  .flow__brief {
+    font-size: 21px;
+  }
+  .flow__map {
+    flex-wrap: wrap;
+  }
+  .flow__band,
+  .flow__cash {
+    flex: 1 1 40%;
+  }
+  .flow__line {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+  .flow__conf,
+  .flow__act {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+  .flow__detail {
+    padding-left: 14px;
+  }
+  .flow__x {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flow__plan-lines li {
+    grid-template-columns: 1fr 80px;
+  }
+  .flow__keys {
+    display: none;
+  }
+}
+
+/* Management by exception: the reason line shows on the decision in hand only (the rest stays a list to scan). */
+.flow__row:not(.is-sel) .flow__why {
+  display: none;
+}
+.flow__row:not(.is-sel) .flow__line {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}

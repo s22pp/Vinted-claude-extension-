@@ -49,6 +49,30 @@ export async function fakeLabelServer(): Promise<() => Promise<void>> {
   return () => new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
+/**
+ * ERA opens its onboarding in a tab when it is installed (background.ts, onInstalled), and that tab's first start
+ * creates ERA's database. Every test runs a fresh install, so every test had that tab starting beside its own page:
+ * on a slow machine (the CI runners) the test's first page waited on it more than the 5 s an assertion allows — the
+ * same four « fresh install » tests failed run after run, never locally. Let that first start finish (the welcome
+ * drawn; reloaded once if its load stalls, as an extension-opened tab sometimes does under Playwright), then close
+ * the tab: the test starts from a fresh install that is already up, as the seller's next tab finds it.
+ */
+async function settleInstallTab(context: BrowserContext) {
+  const isEra = () => context.pages().find((p) => p.url().includes('/dashboard.html'));
+  const until = Date.now() + 20_000;
+  while (!isEra() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  const tab = isEra();
+  if (!tab) return;
+  const welcome = tab.getByRole('heading', { name: 'Bienvenue dans ERA' });
+  try {
+    await welcome.waitFor({ timeout: 30_000 });
+  } catch {
+    await tab.reload();
+    await welcome.waitFor({ timeout: 30_000 });
+  }
+  await tab.close();
+}
+
 export const test = base.extend<{ extPath: string; vintedWrites: 'ON' | 'OFF'; context: BrowserContext; extId: string; base: string }>({
   // The extension's folder: the build, or a copy a test changes (updates without a ZIP).
   extPath: [EXT, { option: true }],
@@ -61,6 +85,8 @@ export const test = base.extend<{ extPath: string; vintedWrites: 'ON' | 'OFF'; c
       // Everything the tests need is local (routed pages, fake carrier): no outbound proxy for the test browser.
       env: Object.fromEntries(Object.entries(process.env).filter(([k, v]) => !/proxy/i.test(k) && v !== undefined)) as Record<string, string>,
       viewport: { width: 1440, height: 900 },
+      // ERA_DSF=2 for screenshots a person looks at (a Retina screen); the tests run at 1.
+      deviceScaleFactor: Number(process.env.ERA_DSF ?? 1),
       args: [
         `--disable-extensions-except=${extPath}`,
         `--load-extension=${extPath}`,
@@ -81,6 +107,7 @@ export const test = base.extend<{ extPath: string; vintedWrites: 'ON' | 'OFF'; c
         if (location.protocol === 'chrome-extension:' && ext?.storage) void ext.storage.local.set({ eraVintedWrites: 'ON' });
       });
     }
+    await settleInstallTab(context);
     await use(context);
     await context.close();
   },

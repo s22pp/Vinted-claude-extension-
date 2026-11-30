@@ -92,6 +92,7 @@ export function Settings() {
                 options={[
                   { value: 'system', label: t('settings.motionSystem') },
                   { value: 'reduced', label: t('settings.motionReduced') },
+                  { value: 'full', label: t('settings.motionFull') },
                 ]}
               />
               <p className="t-small t-faint">{t('settings.motionHint')}</p>

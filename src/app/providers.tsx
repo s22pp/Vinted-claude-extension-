@@ -14,10 +14,10 @@ import { ToastProvider } from '@/ui/components/overlays';
 
 export type ThemeSetting = 'dark' | 'light' | 'system';
 /** ERA's own "reduce motion", on top of the system's (which the styles always follow). */
-export type MotionSetting = 'system' | 'reduced';
+export type MotionSetting = 'system' | 'reduced' | 'full';
 
 function applyMotion(motion: MotionSetting) {
-  if (motion === 'reduced') document.documentElement.dataset.motion = 'reduced';
+  if (motion === 'reduced' || motion === 'full') document.documentElement.dataset.motion = motion;
   else delete document.documentElement.dataset.motion;
 }
 

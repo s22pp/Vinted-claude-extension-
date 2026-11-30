@@ -67,13 +67,45 @@ export function RecoIcon({ r }: { r: Recommendation }) {
   return <IconTile name={ACTION_ICON[r.action]} tone={TONE_TILE[r.tone]} />;
 }
 
+export const PRICE_ACTIONS: readonly string[] = ['SET_PRICE', 'SMALL_DROP', 'RAISE_PRICE', 'FREE_CAPITAL'];
+
+/**
+ * A recommendation accepted: a price action sets the price in ERA (not on Vinted) and becomes a forecast confronted
+ * with the real sale later (Précision ERA); every action is recorded as the seller's decision. `priceCents` overrides
+ * the advised price (the seller explored another one).
+ */
+export async function acceptRecommendation(r: Recommendation, era: ReturnType<typeof useEra>, priceCents?: number): Promise<void> {
+  const price = priceCents ?? (typeof r.actionParams.price === 'number' ? r.actionParams.price : null);
+  if (PRICE_ACTIONS.includes(r.action) && r.itemId && price !== null) {
+    await repo.updatePrice(r.itemId, price);
+    const intel = era.intelById.get(r.itemId);
+    const pred =
+      intel?.analysis && intel.pricing
+        ? buildPrediction({
+            itemId: r.itemId,
+            at: Date.now(),
+            analysis: intel.analysis,
+            pricing: intel.pricing,
+            personal: intel.personal,
+            askCents: intel.view.askPrice,
+            correction: era.learning.priceCorrection,
+            kind: 'RECOMMENDATION',
+            isDemo: intel.view.item.isDemo,
+            suggestedCents: price,
+          })
+        : null;
+    if (pred) await repo.storePrediction(pred);
+  }
+  await repo.recordDecision(r.key, r.itemId, r.action, 'ACCEPTED');
+}
+
 /** The single recommendation component: ACTION · WHY · CONFIDENCE · EXPECTED IMPACT · ALTERNATIVE. */
 export function RecommendationCard({ r, onAddCost, onAnalyze, compact }: { r: Recommendation; onAddCost?: () => void; onAnalyze?: () => void; compact?: boolean }) {
   const { t } = useI18n();
   const text = useRecoText();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const priceAction = ['SET_PRICE', 'SMALL_DROP', 'RAISE_PRICE', 'FREE_CAPITAL'].includes(r.action);
+  const priceAction = PRICE_ACTIONS.includes(r.action);
   const era = useEra();
 
   const accept = async () => {
@@ -81,28 +113,7 @@ export function RecommendationCard({ r, onAddCost, onAnalyze, compact }: { r: Re
     try {
       if (r.action === 'ADD_COST') return onAddCost?.();
       if (r.action === 'ANALYZE') return onAnalyze?.();
-      if (priceAction && r.itemId && typeof r.actionParams.price === 'number') {
-        await repo.updatePrice(r.itemId, r.actionParams.price);
-        // The accepted price becomes a forecast, confronted with the real sale later (Précision ERA).
-        const intel = era.intelById.get(r.itemId);
-        const pred =
-          intel?.analysis && intel.pricing
-            ? buildPrediction({
-                itemId: r.itemId,
-                at: Date.now(),
-                analysis: intel.analysis,
-                pricing: intel.pricing,
-                personal: intel.personal,
-                askCents: intel.view.askPrice,
-                correction: era.learning.priceCorrection,
-                kind: 'RECOMMENDATION',
-                isDemo: intel.view.item.isDemo,
-                suggestedCents: r.actionParams.price,
-              })
-            : null;
-        if (pred) await repo.storePrediction(pred);
-      }
-      await repo.recordDecision(r.key, r.itemId, r.action, 'ACCEPTED');
+      await acceptRecommendation(r, era);
       toast('success', t('reco.applied'), priceAction ? t('reco.appliedHint') : undefined);
     } finally {
       setBusy(false);

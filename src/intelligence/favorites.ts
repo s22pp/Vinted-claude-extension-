@@ -22,10 +22,21 @@ export function favoriteGains(views: readonly ItemView[], observations: readonly
     // The latest import found nothing new (no observation stored since): no favourite gained since then.
     const l = v.current;
     if (l.lastObservationAt != null && l.lastObservedAt !== null && l.lastObservedAt > l.lastObservationAt) continue;
-    const obs = (byListing.get(v.current.id) ?? []).filter((o) => o.favorites !== null).sort((a, b) => a.at - b.at);
-    if (obs.length < 2) continue;
-    const last = obs[obs.length - 1]!;
-    const prev = obs[obs.length - 2]!;
+    // The listing's rows are already sorted by time (stable): the two latest with a favourites count, read from the
+    // end, without copying and re-sorting the whole history of every listing.
+    const obs = byListing.get(v.current.id) ?? [];
+    let last: ListingObservation | null = null;
+    let prev: ListingObservation | null = null;
+    for (let i = obs.length - 1; i >= 0; i--) {
+      const o = obs[i]!;
+      if (o.favorites === null) continue;
+      if (!last) last = o;
+      else {
+        prev = o;
+        break;
+      }
+    }
+    if (!last || !prev) continue;
     if (now - last.at > freshDays * DAY) continue;
     const gained = last.favorites! - prev.favorites!;
     if (gained > 0) out.push({ itemId: v.item.id, gained, now: last.favorites!, since: prev.at });

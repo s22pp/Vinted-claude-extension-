@@ -891,13 +891,18 @@ test('autopilot round: refresh, then the automations switched on, then what is l
   // The week's task, on demand: the review, and the data gathered saved as a CSV in the downloads — no Vinted call.
   await expect(pilot).toContainText('Tâche de la semaine ✓');
   const callsBeforeWeek = calls.length;
+  // On the week's chosen day (Monday by default) the round above already did the week's task and saved its CSV: the
+  // click is checked for what it adds — one CSV more, exactly — whatever the day the tests run.
+  const csvDownloads = () =>
+    context.serviceWorkers().at(-1)!.evaluate(async () => (await chrome.downloads.search({})).filter((d) => d.url.startsWith('data:text/csv')).map((d) => [d.state, decodeURIComponent(d.url.split(',')[1]!), d.id] as const));
+  const csvBefore = new Set((await csvDownloads()).map((d) => d[2]));
   await pilot.getByRole('button', { name: 'Faire la tâche de la semaine maintenant' }).click();
   const week = page.getByTestId('auto-log').locator('tr', { hasText: 'Tâche de la semaine' }).first();
   await expect(week).toContainText('Bilan de la semaine', { timeout: 30_000 });
   // Under Playwright Chrome renames downloads (the name, ERA-bilans/semaine-AAAA-MM-JJ.csv, is in the unit test).
   await expect(week).toContainText(/Données relevées : \S+/);
   expect(calls.length).toBe(callsBeforeWeek);
-  const csv = await context.serviceWorkers().at(-1)!.evaluate(async () => (await chrome.downloads.search({})).filter((d) => d.url.startsWith('data:text/csv')).map((d) => [d.state, decodeURIComponent(d.url.split(',')[1]!)]));
+  const csv = (await csvDownloads()).filter((d) => !csvBefore.has(d[2]));
   expect(csv.length).toBe(1);
   expect(csv[0]![0]).toBe('complete');
   expect(csv[0]![1]).toContain('Colis livré → remerciement');
@@ -1602,10 +1607,7 @@ test('marks on Vinted pages: your niche under your max, above it, not yours — 
     }),
   );
   const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  // The onboarding tab opened at install publishes the (empty) niches of a fresh install: close it first.
-  await expect.poll(() => context.pages().some((p) => p.url().includes('dashboard.html')), { timeout: 10_000 }).toBe(true);
-  await context.pages().find((p) => p.url().includes('dashboard.html'))!.waitForTimeout(1500);
-  for (const p of context.pages().filter((x) => x.url().includes('dashboard.html'))) await p.close();
+  // The onboarding tab opened at install (it publishes the empty niches of a fresh install) is closed by the fixture.
   // No « Expérimental » label next to the switch (direct mode: no labels at all).
   const before = await context.newPage();
   await before.goto(`${base}#/settings`);
@@ -2462,6 +2464,16 @@ test('the shop: ERA opens on it, the camera walks from room to room and stops dr
   await page.bringToFront();
   const scene = page.getByTestId('era-scene');
   await expect(scene).toHaveAttribute('data-room', 'settings');
+  // Without a graphics card (WebGL drawn by the processor, as in this test browser), the scene is drawn once: its walk
+  // would cost ten times a page's own work. « Animations : Complètes » asks for the walk anyway.
+  const software = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(gl && ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : ''));
+  });
+  if (software) await expect(scene).toHaveAttribute('data-state', 'static');
+  await page.getByRole('group', { name: 'Animations' }).getByRole('button', { name: 'Complètes' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'full');
   // Drawn while the camera moves, then not one frame more.
   await expect(scene).toHaveAttribute('data-state', 'idle', { timeout: 15_000 });
   await page.locator('.nav a[href="#/stock"]').click();

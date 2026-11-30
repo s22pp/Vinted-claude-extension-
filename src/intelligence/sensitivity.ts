@@ -25,18 +25,52 @@ export interface Sensitivity {
 
 const UNKNOWN: Sensitivity = { status: 'UNKNOWN', basis: 'NONE', n: 0, effect: null, scope: null };
 
-function viewsAt(obs: ListingObservation[], t: number): number | null {
+const NEAR = 3 * DAY;
+
+function viewsAt(obs: readonly ListingObservation[], t: number): number | null {
   // nearest observation within 3 days
   let best: ListingObservation | null = null;
-  for (const o of obs) if (o.views !== null && Math.abs(o.at - t) <= 3 * DAY && (!best || Math.abs(o.at - t) < Math.abs(best.at - t))) best = o;
+  for (const o of obs) if (o.views !== null && Math.abs(o.at - t) <= NEAR && (!best || Math.abs(o.at - t) < Math.abs(best.at - t))) best = o;
   return best?.views ?? null;
 }
 
-/** Relative change in views/day around one price drop, or null when the observations don't cover it. */
-export function dropEffect(obs: ListingObservation[], at: number, window = 7 * DAY): number | null {
-  const v0 = viewsAt(obs, at - window);
-  const v1 = viewsAt(obs, at);
-  const v2 = viewsAt(obs, at + window);
+/**
+ * viewsAt on observations sorted by time (observationsByListing), by binary search instead of a scan of the whole
+ * history: the same pick — the closest observation with a views count within 3 days; at equal distance the one the
+ * scan meets first (the earlier time, then the first row of that time).
+ */
+function viewsAtSorted(obs: readonly ListingObservation[], t: number): number | null {
+  let lo = 0;
+  let hi = obs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (obs[mid]!.at < t) lo = mid + 1;
+    else hi = mid;
+  }
+  // From lo on, at ≥ t: the first row with a views count is the closest after t.
+  let after: ListingObservation | null = null;
+  for (let i = lo; i < obs.length; i++) {
+    const o = obs[i]!;
+    const dist = Math.abs(o.at - t);
+    if (dist > NEAR) break;
+    if (o.views !== null && dist <= NEAR) {
+      after = o;
+      break;
+    }
+  }
+  // Before lo, at < t: the latest time with a views count, and the first row of that time.
+  let before: ListingObservation | null = null;
+  for (let i = lo - 1; i >= 0; i--) {
+    const o = obs[i]!;
+    const dist = Math.abs(o.at - t);
+    if (before ? o.at !== before.at : dist > NEAR) break;
+    if (o.views !== null && dist <= NEAR) before = o;
+  }
+  const best = before && (!after || Math.abs(before.at - t) <= Math.abs(after.at - t)) ? before : after;
+  return best?.views ?? null;
+}
+
+function effectOf(v0: number | null, v1: number | null, v2: number | null): number | null {
   if (v0 === null || v1 === null || v2 === null) return null;
   const before = (v1 - v0) / 7;
   const after = (v2 - v1) / 7;
@@ -44,10 +78,22 @@ export function dropEffect(obs: ListingObservation[], at: number, window = 7 * D
   return after / before - 1;
 }
 
+/** Relative change in views/day around one price drop, or null when the observations don't cover it. */
+export function dropEffect(obs: ListingObservation[], at: number, window = 7 * DAY): number | null {
+  return effectOf(viewsAt(obs, at - window), viewsAt(obs, at), viewsAt(obs, at + window));
+}
+
+/** dropEffect on one listing's observations as observationsByListing gives them (sorted by time). */
+function sortedDropEffect(obs: readonly ListingObservation[] | undefined, at: number, window = 7 * DAY): number | null {
+  if (!obs) return null;
+  return effectOf(viewsAtSorted(obs, at - window), viewsAtSorted(obs, at), viewsAtSorted(obs, at + window));
+}
+
 function rank(xs: number[]): number[] {
-  const idx = xs.map((x, i) => [x, i] as const).sort((a, b) => a[0] - b[0]);
+  // Positions sorted by value (stable: equal values keep their order), without a [value, position] pair per value.
+  const order = Array.from(xs, (_, i) => i).sort((a, b) => xs[a]! - xs[b]!);
   const r = new Array<number>(xs.length);
-  idx.forEach(([, i], k) => (r[i] = k));
+  for (let k = 0; k < order.length; k++) r[order[k]!] = k;
   return r;
 }
 
@@ -67,7 +113,8 @@ export function buildSensitivityIndex(
   priceEvents: readonly DomainEvent[],
 ): Map<string, Sensitivity> {
   const obsByListing = observationsByListing(observations);
-  const niche = new Map(views.map((v) => [v.item.id, nicheKey(v.item.brand, v.item.model, v.item.category)]));
+  const niche = new Map<string, string>();
+  for (const v of views) niche.set(v.item.id, nicheKey(v.item.brand, v.item.model, v.item.category));
 
   // 1. Past drops, grouped by niche.
   const drops = new Map<string, number[]>();
@@ -76,10 +123,10 @@ export function buildSensitivityIndex(
     const from = e.data.from;
     const to = e.data.to;
     if (typeof from !== 'number' || typeof to !== 'number' || to >= from) continue;
-    const eff = dropEffect(obsByListing.get(e.listingId) ?? [], e.at);
-    if (eff === null) continue;
     const k = niche.get(e.inventoryItemId);
-    if (k) pushTo(drops, k, eff);
+    if (!k) continue;
+    const eff = sortedDropEffect(obsByListing.get(e.listingId), e.at);
+    if (eff !== null) pushTo(drops, k, eff);
   }
 
   // 2. Cross-section of live listings per niche.
@@ -127,21 +174,27 @@ export interface LastDrop {
 }
 
 export function lastDrops(priceEvents: readonly DomainEvent[], observations: readonly ListingObservation[], now: number): Map<string, LastDrop> {
-  const obsByListing = observationsByListing(observations);
-  const out = new Map<string, LastDrop>();
+  // The latest decrease of each item first (the first one listed on equal times); its effect is then measured once,
+  // not once for every older decrease it replaces.
+  const latest = new Map<string, { e: DomainEvent; from: number; to: number }>();
   for (const e of priceEvents) {
     if (e.type !== 'PRICE_CHANGED' || !e.inventoryItemId) continue;
     const from = e.data.from;
     const to = e.data.to;
     if (typeof from !== 'number' || typeof to !== 'number' || to >= from) continue;
-    const prev = out.get(e.inventoryItemId);
-    if (prev && prev.at >= e.at) continue;
-    out.set(e.inventoryItemId, {
+    const prev = latest.get(e.inventoryItemId);
+    if (prev && prev.e.at >= e.at) continue;
+    latest.set(e.inventoryItemId, { e, from, to });
+  }
+  const obsByListing = observationsByListing(observations);
+  const out = new Map<string, LastDrop>();
+  for (const [itemId, { e, from, to }] of latest) {
+    out.set(itemId, {
       at: e.at,
       from,
       to,
       daysSince: Math.floor((now - e.at) / DAY),
-      effect: e.listingId ? dropEffect(obsByListing.get(e.listingId) ?? [], e.at) : null,
+      effect: e.listingId ? sortedDropEffect(obsByListing.get(e.listingId), e.at) : null,
     });
   }
   return out;

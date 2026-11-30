@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { TEST_GEMINI_KEY, expect, fakeGemini, loadDemo, setGeminiKey, test } from './fixtures';
 
 test('first run shows onboarding, never fake data', async ({ context, base }) => {
@@ -129,6 +130,72 @@ test('stock: search, filter and open an item with its timeline', async ({ contex
   await expect(page.getByText('Non renseigné').first()).toBeVisible();
 });
 
+test('stock: a JSON inventory through « Importer », merged — a re-import adds nothing, a different cost is kept and reported, a bad file refused whole', async ({ context, base }) => {
+  const page = await context.newPage();
+  await loadDemo(page, base);
+  await page.goto(`${base}#/stock`);
+  const rows = page.locator('tbody tr[aria-rowindex]');
+  await expect(rows.first()).toBeVisible();
+  // Test fixture only: two made-up articles, as another tool's local inventory would export them.
+  const json = (items: unknown[]) => ({ name: 'inventaire.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(items)) });
+  const importFile = async (items: unknown[]) => {
+    await page.getByRole('button', { name: 'Importer CSV / JSON' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('input[type=file]').setInputFiles(json(items));
+    return dialog;
+  };
+  let dialog = await importFile([
+    { id: 'loc-1', title: 'Veste essai import JSON', costCents: 1200, color: 'ignoré' },
+    { id: 'loc-2', title: 'Pull essai import JSON' },
+  ]);
+  await expect(dialog.getByTestId('import-merged')).toContainText('Créés : 2 · Complétés : 0 · Inchangés : 0');
+  await page.keyboard.press('Escape');
+  await page.getByRole('searchbox').fill('essai import JSON');
+  await expect(rows).toHaveCount(2);
+
+  // The same articles again: the unknown cost is filled, the known one never replaced — the conflict is said.
+  dialog = await importFile([
+    { id: 'loc-1', title: 'Veste essai import JSON', costCents: 1500 },
+    { id: 'loc-2', title: 'Pull essai import JSON', costCents: 800 },
+  ]);
+  await expect(dialog.getByTestId('import-merged')).toContainText('Créés : 0 · Complétés : 1 · Inchangés : 1');
+  await expect(dialog.getByTestId('import-merged')).toContainText('1 coût en conflit');
+  await expect(dialog.getByTestId('import-merged')).toContainText(/Veste essai import JSON : 12\s€ gardé, 15\s€ dans le fichier/);
+
+  // One bad element: the whole file is refused, the element named.
+  await dialog.locator('input[type=file]').setInputFiles(json([{ title: 'Chemise essai import JSON' }, { title: '' }]));
+  await expect(dialog.getByTestId('import-refused')).toContainText('Élément n° 2 (index 1) : « title » manquant ou vide');
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(2);
+});
+
+test('stock: a CSV sheet through « Importer » goes through the same merge — the same sheet twice adds nothing', async ({ context, base }) => {
+  const page = await context.newPage();
+  await loadDemo(page, base);
+  await page.goto(`${base}#/stock`);
+  const rows = page.locator('tbody tr[aria-rowindex]');
+  await expect(rows.first()).toBeVisible();
+  // Test fixture only: made-up articles, as a seller's spreadsheet would list them (French Excel, « ; »).
+  const sheet = { name: 'stock.csv', mimeType: 'text/csv', buffer: Buffer.from('Titre;Marque;Prix achat;Prix\r\nVeste essai import CSV;Baracuta;18,50;59\r\nPull essai import CSV;Saint James;;\r\n;Nike;;\r\n') };
+  const importSheet = async () => {
+    await page.getByRole('button', { name: 'Importer CSV / JSON' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.locator('input[type=file]').setInputFiles(sheet);
+    return dialog;
+  };
+  let dialog = await importSheet();
+  await expect(dialog.getByTestId('import-merged')).toContainText('Créés : 2 · Complétés : 0 · Inchangés : 0');
+  await expect(dialog).toContainText('2 articles lus · lignes ignorées (sans titre ou sans marque) : 1');
+  await page.keyboard.press('Escape');
+  await page.getByRole('searchbox').fill('essai import CSV');
+  await expect(rows).toHaveCount(2);
+
+  dialog = await importSheet();
+  await expect(dialog.getByTestId('import-merged')).toContainText('Créés : 0 · Complétés : 0 · Inchangés : 2');
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(2);
+});
+
 test('keyboard: « ? » lists the shortcuts, G then S goes to the stock, Ctrl K « > » lists the actions and runs one', async ({ context, base }) => {
   const page = await context.newPage();
   await loadDemo(page, base);
@@ -222,6 +289,8 @@ test('v4: Aujourd’hui bento telemetry, the gallery’s HUD and action bar, the
   // The item page: the large photo and its place on the left, sticky; the title, figures and actions on the right.
   await look.locator('a').click();
   await expect(page.getByTestId('item-photo')).toBeVisible();
+  // Measured once the page has walked in: during its 440 ms walk (perspective, rotation) the columns are not their size.
+  await expect(page.locator('html')).not.toHaveAttribute('data-era-walk', /.+/);
   await expect(page.locator('.item-split__media')).toHaveCSS('position', 'sticky');
   const media = (await page.locator('.item-split__media').boundingBox())!;
   const body = (await page.locator('.item-split__body').boundingBox())!;
@@ -500,6 +569,117 @@ test('backup: a full copy downloaded, then restored after confirmation', async (
   await expect(page.getByRole('dialog')).toContainText('articles');
   await page.getByRole('button', { name: 'Remplacer par cette sauvegarde' }).click();
   await expect(page.getByText('Sauvegarde restaurée')).toBeVisible();
+});
+
+test('backup: a restore that fails or is cut off mid-way (page closed) leaves the old data or the new, never a mix', async ({ context, base }, testInfo) => {
+  /** Every store of ERA's IndexedDB in one read transaction: its key path and its primary keys (as text, sorted). */
+  const read = (p: import('@playwright/test').Page) =>
+    p.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok, ko) => {
+        const r = indexedDB.open('era-intelligence');
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => ko(r.error);
+      });
+      const names = [...db.objectStoreNames];
+      const tx = db.transaction(names, 'readonly');
+      const out = await Promise.all(
+        names.map(
+          (n) =>
+            new Promise<[string, { keyPath: string; keys: string[] }]>((ok, ko) => {
+              const s = tx.objectStore(n);
+              const r = s.getAllKeys();
+              r.onsuccess = () => ok([n, { keyPath: String(s.keyPath), keys: r.result.map(String).sort() }]);
+              r.onerror = () => ko(r.error);
+            }),
+        ),
+      );
+      db.close();
+      return Object.fromEntries(out);
+    });
+  /** Per table: its row count and a checksum of its ids. */
+  const sig = (keys: Record<string, string[]>) => Object.fromEntries(Object.entries(keys).map(([t, k]) => [t, `${k.length} rows · ${createHash('sha256').update(k.join('\n')).digest('hex').slice(0, 12)}`]));
+
+  const page = await context.newPage();
+  await loadDemo(page, base);
+  await page.goto(`${base}#/settings`);
+  const card = page.getByTestId('backup');
+  const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'Télécharger une sauvegarde' }).click()]);
+  await expect(card).toContainText('Dernière sauvegarde');
+  const demo = JSON.parse(readFileSync((await download.path())!, 'utf8')) as { tables: Record<string, Record<string, unknown>[]> };
+  // The copy to restore (test data): the demo less one article, 8 000 more articles, reads and events, and a row in
+  // the last two tables. A mix of old and new — some tables restored and not others, or one cut in the middle —
+  // matches neither state; an emptied table neither.
+  const tables = structuredClone(demo.tables);
+  const more = (rows: Record<string, unknown>[], prefix: string) => [...rows, ...Array.from({ length: 8_000 }, (_, i) => ({ ...rows[0], id: `${prefix}_${i}` }))];
+  tables.items = more(tables.items!.slice(1), 'qa_item');
+  tables.observations = more(tables.observations!, 'qa_obs');
+  tables.events = more(tables.events!, 'qa_ev');
+  tables.expenses = [{ id: 'qa_expense', date: Date.now(), amountCents: 100, category: 'OTHER', note: 'QA' }];
+  tables.dropOffPoints = [{ id: 'qa_point', carrier: 'Mondial Relay', name: 'QA', address: '1 rue de la Paix, Paris' }];
+  const file = testInfo.outputPath('restore-big.json');
+  const counts = Object.fromEntries(Object.entries(tables).map(([t, rows]) => [t, rows.length]));
+  writeFileSync(file, JSON.stringify({ ...demo, counts, tables, sha256: createHash('sha256').update(JSON.stringify(tables)).digest('hex') }));
+
+  const before = await read(page);
+  const oldSig = sig(Object.fromEntries(Object.entries(before).map(([t, s]) => [t, s.keys])));
+  const newSig = sig(Object.fromEntries(Object.entries(before).map(([t, s]) => [t, (tables[t] ?? []).map((r) => String(r[s.keyPath])).sort()])));
+  expect(Object.keys(oldSig)).toHaveLength(17);
+  expect(newSig).not.toEqual(oldSig);
+
+  // 1. Fails mid-way: its first write into `events` (articles, listings, reads and sales already cleared and
+  // rewritten inside the transaction) hands Chrome a value it cannot clone, and Chrome's own DataCloneError ends it.
+  type Saved = { qaPut?: IDBObjectStore['put'] };
+  await page.evaluate(() => {
+    const put = ((globalThis as unknown as Saved).qaPut = IDBObjectStore.prototype.put);
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'events') args[0] = { ...(args[0] as object), unstorable: () => 0 };
+      return put.apply(this, args);
+    };
+  });
+  await card.getByLabel('Restaurer…').setInputFiles(file);
+  await expect(page.getByRole('dialog')).toContainText(/8\s121 articles/);
+  await page.getByRole('button', { name: 'Remplacer par cette sauvegarde' }).click();
+  await expect(page.getByText('Restauration impossible')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Rien n’a été modifié/)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(sig(Object.fromEntries(Object.entries(await read(page)).map(([t, s]) => [t, s.keys])))).toEqual(oldSig);
+
+  // 2. Cut off: the page is closed as soon as the restore writes the reads (articles and listings already replaced
+  // inside the transaction, ~17 000 rows still to write), without waiting for anything.
+  await page.evaluate(() => {
+    const put = (globalThis as unknown as Saved).qaPut!;
+    let told = false;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (!told && this.name === 'observations') {
+        told = true;
+        console.log('qa:restore-writing');
+      }
+      return put.apply(this, args);
+    };
+  });
+  await card.getByLabel('Restaurer…').setInputFiles(file);
+  await expect(page.getByRole('dialog')).toContainText(/8\s121 articles/);
+  const writing = page.waitForEvent('console', (m) => m.text() === 'qa:restore-writing');
+  await page.getByRole('button', { name: 'Remplacer par cette sauvegarde' }).click();
+  await writing;
+  await page.close();
+
+  // Reopened: all of the old data or all of the new, in every one of the 17 tables — never a mix, never empty.
+  const again = await context.newPage();
+  const reopen = Date.now();
+  await again.goto(`${base}#/today`);
+  // Reopening right after the abrupt close waits for IndexedDB to roll back the interrupted restore, then loads an
+  // account of 8 121 articles: 1.1 s on the dev container, past 5 s on 2 CI runs out of 3. This test is about the data
+  // (old or new, never a mix), not speed: an explicit budget, and the time printed so a slowdown is never hidden.
+  await expect(again.getByRole('heading', { level: 1, name: 'Aujourd’hui' })).toBeVisible({ timeout: 20_000 });
+  testInfo.annotations.push({ type: 'reopen-ms', description: String(Date.now() - reopen) });
+  console.log('reopen-ms', Date.now() - reopen);
+  const after = sig(Object.fromEntries(Object.entries(await read(again)).map(([t, s]) => [t, s.keys])));
+  expect([oldSig, newSig]).toContainEqual(after);
+  expect(after.items).not.toMatch(/^0 rows/);
+  const outcome = JSON.stringify(after) === JSON.stringify(oldSig) ? 'cut off before its commit: rolled back, the old data whole' : 'committed before the page closed: the new data whole';
+  testInfo.annotations.push({ type: 'restore', description: outcome });
+  console.log(`restore closed mid-way → ${outcome} (items ${after.items})`);
 });
 
 test('command palette: Ctrl+K, a few letters, Enter — an article, a screen or an action', async ({ context, base }) => {

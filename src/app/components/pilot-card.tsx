@@ -285,9 +285,11 @@ function BudgetGauge({ b }: { b: BudgetStatus }) {
  */
 function ProofLine({ agent, proof }: { agent: PilotAgent; proof: AgentProof }) {
   const { t, dateLong } = useI18n();
-  const tone = { PROVEN: 'var(--emerald)', UNCONFIRMED: 'var(--amber)', REFUSED: 'var(--coral)', UNSEEN: 'var(--text-2)' }[proof.state];
+  const tone = { PROVEN: 'var(--emerald)', UNCONFIRMED: 'var(--amber)', REFUSED: 'var(--coral)', HELD: 'var(--text-2)', UNSEEN: 'var(--text-2)' }[proof.state];
   const text =
-    proof.state === 'PROVEN'
+    proof.state === 'HELD'
+      ? t('pilot.proof.held')
+      : proof.state === 'PROVEN'
       ? t('pilot.proof.proven', { n: proof.n })
       : proof.state === 'REFUSED'
         ? t(proof.n > 0 ? 'pilot.proof.refusedAfter' : 'pilot.proof.refused', { n: proof.n })

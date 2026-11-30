@@ -67,6 +67,24 @@ export const DROP_COOLDOWN_DAYS = 7;
 
 export const ANALYSIS_TTL_DAYS = 14;
 
+const trapIndexes = new WeakMap<readonly CapitalTrap[], Map<string, CapitalTrap>>();
+
+/**
+ * The capital trap of one article. computeItemIntel runs once per article in stock: scanning every trap each time
+ * cost stock × traps comparisons (≈ 7 million on 6 000 articles). The index is built once per traps array; like
+ * `find`, the first trap listed for an article wins.
+ */
+function trapOf(capital: CapitalSummary | null, itemId: string): CapitalTrap | null {
+  if (!capital) return null;
+  let index = trapIndexes.get(capital.traps);
+  if (!index) {
+    index = new Map();
+    for (const t of capital.traps) if (!index.has(t.itemId)) index.set(t.itemId, t);
+    trapIndexes.set(capital.traps, index);
+  }
+  return index.get(itemId) ?? null;
+}
+
 export function computeItemIntel(
   view: ItemView,
   analysis: ComparableAnalysis | null,
@@ -95,7 +113,7 @@ export function computeItemIntel(
       )
     : null;
   const stagnation = diagnoseStagnation(view, analysis, model, now);
-  const trap = capital?.traps.find((t) => t.itemId === view.item.id) ?? null;
+  const trap = trapOf(capital, view.item.id);
   const intel: ItemIntel = {
     view,
     analysis,

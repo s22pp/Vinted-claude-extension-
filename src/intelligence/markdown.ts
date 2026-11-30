@@ -1,5 +1,6 @@
 import type { DomainEvent, Listing, ListingObservation } from '@/domain/entities';
 import { DAY } from '@/domain/time';
+import { groupedObservations } from './observations';
 
 /**
  * Plan de baisse: a price calendar the seller sets once (by default −5 % after 14 days online, −10 % after 30),
@@ -90,9 +91,16 @@ export function markdownPlan(x: MarkdownInput, steps: readonly MarkdownStep[]): 
  */
 export function startPrices(observations: readonly ListingObservation[], priceEvents: readonly DomainEvent[]): Map<string, number> {
   const first = new Map<string, { at: number; cents: number }>();
-  for (const o of observations) {
-    const f = first.get(o.listingId);
-    if (!f || o.at < f.at) first.set(o.listingId, { at: o.at, cents: o.priceCents });
+  const grouped = groupedObservations(observations);
+  if (grouped) {
+    // Another engine already grouped these very rows by listing, sorted by time (stable): the head of each group is
+    // the row the scan below keeps (the earliest, the first listed on equal times), without re-reading every row.
+    for (const [id, rows] of grouped) first.set(id, { at: rows[0]!.at, cents: rows[0]!.priceCents });
+  } else {
+    for (const o of observations) {
+      const f = first.get(o.listingId);
+      if (!f || o.at < f.at) first.set(o.listingId, { at: o.at, cents: o.priceCents });
+    }
   }
   const fromEvent = new Map<string, { at: number; cents: number }>();
   for (const e of priceEvents) {

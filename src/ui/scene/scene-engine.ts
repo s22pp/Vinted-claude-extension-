@@ -92,6 +92,8 @@ interface Camera {
 let camera: Camera | null = null;
 
 const reducedMotion = () => document.documentElement.dataset.motion === 'reduced' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** « Animations : Complètes » asks for the walk even where WebGL is drawn by the processor. */
+const fullMotion = () => document.documentElement.dataset.motion === 'full';
 
 function cssColor(token: string): [number, number, number] {
   return parseColor(getComputedStyle(document.documentElement).getPropertyValue(token)) ?? [0.49, 0.36, 1];
@@ -101,6 +103,15 @@ export interface SceneEngine {
   goTo(room: Room): void;
   dispose(): void;
 }
+
+/** WebGL drawn by the processor rather than a graphics card (its name says so). */
+export function softwareRenderer(gl: WebGL2RenderingContext): boolean {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+  return isSoftwareRenderer(name);
+}
+
+export const isSoftwareRenderer = (name: string) => /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
 
 export function createScene(canvas: HTMLCanvasElement, onState: (s: SceneState) => void): SceneEngine | null {
   const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
@@ -146,11 +157,18 @@ export function createScene(canvas: HTMLCanvasElement, onState: (s: SceneState) 
   };
   readColours();
 
+  // Without a graphics card Chrome draws WebGL on the processor (SwiftShader, llvmpipe…): there the full-size scene
+  // cost ten times a page's own work on each change of page (measured: tests/perf-ui/scene-cost.ui.ts), enough to
+  // slow ERA on such a computer. The scene is a soft decor: drawn there at a quarter of the size, the screen enlarges it.
+  const soft = softwareRenderer(gl);
+  const scale = soft ? 0.25 : Math.min(window.devicePixelRatio || 1, 1.5);
+  // Drawn once, without flight or walk, like reduced motion — unless the seller asked for full animations.
+  const still = () => reducedMotion() || (soft && !fullMotion());
   let w = 0;
   let h = 0;
   let cx = 0;
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = scale;
     const nw = Math.max(1, Math.round(canvas.clientWidth * dpr));
     const nh = Math.max(1, Math.round(canvas.clientHeight * dpr));
     // The shop is centred on the page, not on the window (the menu takes the left).
@@ -223,7 +241,7 @@ export function createScene(canvas: HTMLCanvasElement, onState: (s: SceneState) 
   };
   const run = () => {
     if (disposed) return;
-    if (reducedMotion()) {
+    if (still()) {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       snap();

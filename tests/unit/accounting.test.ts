@@ -56,6 +56,21 @@ function world(rows: { id: string; soldAt: number; cents: number; status?: Sale[
 }
 
 describe('accounting', () => {
+
+  it('pending sales never enter realized receipts, annual totals or accounting CSV', () => {
+    const { sv, views } = world([
+      { id: 'a', soldAt: at(1, 1), cents: 2500 },
+      { id: 'p', soldAt: at(1, 2), cents: 9000, status: 'PENDING' },
+    ]);
+    expect(salesLedger(sv, Y).map((x) => x.saleId)).toEqual(['sa']);
+    expect(yearSummary(sv, views, Y)).toMatchObject({ sales: 1, revenueCents: 2500 });
+    expect(yearSummary(sv, views, Y).byMonth[1]).toMatchObject({ sales: 1, revenueCents: 2500 });
+    expect([...archiveRefs(sv)]).toEqual([['sa', '#001']]);
+    const csv = accountingCsv(sv, Y, [], (c) => c);
+    expect(csv).not.toContain('Article p');
+    expect(csv).toContain('25,00');
+  });
+
   it('sales ledger: cash received in the year, oldest first, refunds excluded', () => {
     const { sv } = world([
       { id: 'b', soldAt: at(3, 2), cents: 4000 },

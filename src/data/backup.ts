@@ -35,12 +35,14 @@ export async function backupDigest(tables: Backup['tables']): Promise<string> {
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export type BackupCheck = { ok: true; sealed: boolean; rows: number } | { ok: false; reason: 'CORRUPT' | 'INCOMPLETE' | 'BAD_KEYS'; table?: string };
+export type BackupCheck = { ok: true; sealed: boolean; rows: number } | { ok: false; reason: 'CORRUPT' | 'INCOMPLETE' | 'BAD_KEYS' | 'UNSTORABLE'; table?: string };
 
 /**
  * Before anything is erased: the seal (when the file has one), each table an array of records whose count matches
- * the one written, and each record's primary key — the one this database uses for that table — present and unique
- * (a repeated key would otherwise be restored as one row, the others silently lost). A table missing from an older
+ * the one written, each record's primary key — the one this database uses for that table — present and unique
+ * (a repeated key would otherwise be restored as one row, the others silently lost), and each table a value the
+ * browser can store (UNSTORABLE: a function, a Symbol… which the seal does not see, JSON.stringify skipping them;
+ * a file read with JSON.parse never holds one, an object handed over by code can). A table missing from an older
  * file is restored empty, as before; tables ERA does not know are ignored.
  */
 export async function verifyBackup(db: EraDatabase, b: Backup): Promise<BackupCheck> {
@@ -60,6 +62,13 @@ export async function verifyBackup(db: EraDatabase, b: Backup): Promise<BackupCh
         if (!((typeof k === 'string' && k.trim() !== '') || (typeof k === 'number' && Number.isFinite(k))) || seen.has(k)) return { ok: false, reason: 'BAD_KEYS', table: t };
         seen.add(k);
       }
+    }
+    // IndexedDB stores a structured clone of each record: what cannot be cloned here would only fail inside the
+    // restore's transaction (rolled back, but after the seller confirmed) — refused now, before anything is offered.
+    try {
+      structuredClone(list);
+    } catch {
+      return { ok: false, reason: 'UNSTORABLE', table: t };
     }
     rows += list.length;
   }

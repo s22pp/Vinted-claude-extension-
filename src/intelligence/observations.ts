@@ -19,3 +19,8 @@ export function observationsByListing(observations: readonly ListingObservation[
   cache.set(observations, m);
   return m;
 }
+
+/** The grouping above if an engine already built it for this very array; undefined otherwise (nothing is built). */
+export function groupedObservations(observations: readonly ListingObservation[]): Map<string, ListingObservation[]> | undefined {
+  return cache.get(observations);
+}

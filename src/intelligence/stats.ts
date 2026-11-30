@@ -1,5 +1,21 @@
+/**
+ * Ascending copy. Every median and quantile sorts: the numeric sort of a Float64Array is about twice as fast as a
+ * comparator sort, and gives the same sequence for plain numbers. Not for NaN (the comparator `a − b` treats it as
+ * equal to anything, so it stays where it was), −0 (kept in input order next to 0) or a non-number: those arrays
+ * take the comparator sort, as before.
+ */
 export function sortedAsc(xs: readonly number[]): number[] {
-  return [...xs].sort((a, b) => a - b);
+  const n = xs.length;
+  const t = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = xs[i];
+    if (typeof x !== 'number' || x !== x || (x === 0 && 1 / x < 0)) return [...xs].sort((a, b) => a - b);
+    t[i] = x;
+  }
+  t.sort();
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(t[i]!);
+  return out;
 }
 
 /** Linear-interpolated quantile (R type 7) on a pre-sorted array. */

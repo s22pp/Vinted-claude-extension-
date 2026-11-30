@@ -14,6 +14,8 @@ import { VintedImportButton } from './components/vinted-import';
 import { type RouteName, go, useEra } from './state';
 
 const NAV: { name: RouteName; icon: IconName; tone: TileTone }[] = [
+  // ERA's front door: what needs the seller, ranked by urgency then money at stake.
+  { name: 'flow', icon: 'target', tone: 'violet' },
   { name: 'today', icon: 'today', tone: 'violet' },
   // The autopilot: what ERA does by itself, and the messages waiting for the seller.
   { name: 'automations', icon: 'repost', tone: 'violet' },

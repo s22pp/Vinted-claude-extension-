@@ -5,6 +5,10 @@ Extension Chrome MV3 · WXT · React · TypeScript strict · Dexie (IndexedDB) �
 
 ## Installer (Chrome) — sans rien compiler
 
+Le plus simple : l'archive de la version, `ERA-Intelligence-vX.Y.Z.zip`. La décompresser ; le dossier obtenu contient
+directement `manifest.json`. Puis `chrome://extensions` → **Mode développeur** → **Charger l'extension non empaquetée**
+→ ce dossier. Sinon, depuis le dépôt :
+
 1. Télécharger le dépôt (ZIP) et le décompresser.
 2. Ouvrir `chrome://extensions` → activer **Mode développeur** (en haut à droite).
 3. **Charger l'extension non empaquetée** → choisir le dossier **`extension/`** (celui qui contient `manifest.json`),
@@ -296,6 +300,27 @@ En haut de **Colis** : chaque colis en cours est une boîte à son étape — de
 étapes (à envoyer, déposé, en transit, au point relais, livré), d'après les statuts lus au dernier import ; en corail,
 ceux en retard. Quand un colis change d'étape, sa boîte glisse jusqu'à la suivante (sans saut ; saut direct en
 mouvements réduits). Un clic sur une boîte mène à sa ligne détaillée.
+
+## Flux : ce qui vous attend (premier écran)
+
+ERA s'ouvre sur **Flux**.
+
+**Ce qui s'affiche**
+- Une phrase dit où en est l'activité : profit de 30 jours, capital immobilisé et ce qui dort, colis, décisions.
+  Chaque chiffre filtre la file.
+- La carte de l'argent montre le capital du stock par ancienneté ; un clic sur une bande filtre.
+- La file réunit tout ce qui vous attend, classé par urgence puis par argent en jeu.
+
+**Agir sur une décision**
+- **Appliquer** : en un clic. Un prix est mis dans ERA, pas sur Vinted.
+- **Pourquoi** : les raisons et, pour un prix, le curseur des conséquences (marge, rendement, place parmi les
+  comparables, délai attendu).
+- Au clavier : J/K, Entrée, E, S, X, `/`, Échap.
+
+**Demander** (barre du haut, compris localement)
+- « libérer 300 € » propose les articles à vendre vite. C'est une estimation, jamais sous un coût connu.
+- « objectif 1 000 € par mois » chiffre les ventes, annonces et achats nécessaires, selon votre rythme.
+- Une marque filtre la file.
 
 ## La journée d'ERA (écran Aujourd'hui)
 

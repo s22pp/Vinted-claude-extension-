@@ -50,7 +50,9 @@ export function buildItemViews(
   }
   return items.map((item) => {
     const ls = (byItem.get(item.id) ?? []).sort((a, b) => a.listedAt - b.listedAt);
-    const current = [...ls].reverse().find((l) => isLiveListing(l.status)) ?? null;
+    // The latest live listing, read from the end (no reversed copy per article).
+    let current: Listing | null = null;
+    for (let i = ls.length - 1; i >= 0 && !current; i--) if (isLiveListing(ls[i]!.status)) current = ls[i]!;
     const firstListedAt = ls[0]?.listedAt ?? null;
     // Imported rows from before the flag existed are not trusted until the next import sets it.
     const firstListedKnown = ls[0] ? (ls[0].listedAtKnown ?? ls[0].platformListingId === null) : false;

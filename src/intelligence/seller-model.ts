@@ -2,7 +2,7 @@ import type { Category, Confidence } from '@/domain/entities';
 import type { Cents } from '@/domain/money';
 import type { ItemView, SaleView } from './portfolio';
 import { brandKey } from './normalize';
-import { mean, median, quantile } from './stats';
+import { mean, median, quantileSorted, sortedAsc } from './stats';
 
 /** Personal evidence for one segment (brand, category, niche or price band). Always carries its sample size. */
 export interface SegmentStats {
@@ -94,6 +94,9 @@ function segment(
   const costSum = withProfit.reduce((a, s) => a + s.cost!, 0);
   const timed = withProfit.filter((s) => s.daysToSale !== null && s.cost! > 0);
   const capitalMonths = timed.reduce((a, s) => a + (s.cost! * Math.max(1, s.daysToSale!)) / 30, 0);
+  const prices = done.map((s) => s.sale.salePriceCents);
+  // Sorted once for the three quantiles (median, P25, P75) instead of once per quantile.
+  const sortedPrices = sortedAsc(prices);
   return {
     key,
     label,
@@ -103,10 +106,10 @@ function segment(
     refunded: sales.length - done.length,
     inStock: stock.length,
     avgBuyCents: costs.length ? euro(mean(costs)) : null,
-    avgSaleCents: done.length ? euro(mean(done.map((s) => s.sale.salePriceCents))) : null,
-    medianSaleCents: done.length ? euro(median(done.map((s) => s.sale.salePriceCents))) : null,
-    lowSaleCents: done.length ? euro(quantile(done.map((s) => s.sale.salePriceCents), 0.25)) : null,
-    highSaleCents: done.length ? euro(quantile(done.map((s) => s.sale.salePriceCents), 0.75)) : null,
+    avgSaleCents: done.length ? euro(mean(prices)) : null,
+    medianSaleCents: done.length ? euro(quantileSorted(sortedPrices, 0.5)) : null,
+    lowSaleCents: done.length ? euro(quantileSorted(sortedPrices, 0.25)) : null,
+    highSaleCents: done.length ? euro(quantileSorted(sortedPrices, 0.75)) : null,
     avgProfitCents: withProfit.length ? euro(profitSum / withProfit.length) : null,
     profitSample: withProfit.length,
     medianDays: days.length ? median(days) : null,
@@ -158,9 +161,15 @@ export function buildSellerModel(
   };
 
   const seasonality = Array.from({ length: 12 }, () => 0);
-  for (const s of done) seasonality[new Date(s.sale.soldAt).getMonth()]!++;
   const weekdays = Array.from({ length: 7 }, () => 0);
-  for (const s of done) weekdays[(new Date(s.sale.soldAt).getDay() + 6) % 7]!++;
+  // One Date per sale for both counts (it was built twice).
+  for (const s of done) {
+    const d = new Date(s.sale.soldAt);
+    seasonality[d.getMonth()]!++;
+    weekdays[(d.getDay() + 6) % 7]!++;
+  }
+  // Sorted once for the median and the P90.
+  const sortedDays = sortedAsc(days);
 
   const bandSales = groupBy(done, (s) => priceBandOf(s.sale.salePriceCents));
   const bandStock = groupBy(
@@ -171,8 +180,8 @@ export function buildSellerModel(
   return {
     totalSold: done.length,
     timedSold: days.length,
-    medianDays: days.length ? median(days) : null,
-    p90Days: days.length >= 5 ? quantile(days, 0.9) : null,
+    medianDays: days.length ? quantileSorted(sortedDays, 0.5) : null,
+    p90Days: days.length >= 5 ? quantileSorted(sortedDays, 0.9) : null,
     refundRate: sv.length ? (sv.length - done.length) / sv.length : null,
     byBrand: build(
       (i) => brandKey(i.brand),

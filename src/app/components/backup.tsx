@@ -56,6 +56,11 @@ export function BackupCard() {
       const n = await restoreBackup(db, pending);
       setPending(null);
       toast('success', t('backup.restored'), t('backup.restoredHint', { n }));
+    } catch (e) {
+      // One transaction: a restore that fails (disk full, a value the browser refuses) is rolled back whole — said,
+      // never left as a silent rejection with the dialog still open.
+      setPending(null);
+      toast('error', t('backup.restoreFailed'), t('backup.restoreFailedHint', { detail: e instanceof Error ? e.message : String(e) }));
     } finally {
       setBusy(false);
     }

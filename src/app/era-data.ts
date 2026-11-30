@@ -159,7 +159,9 @@ export function computeDerived(
     priorities.push({ code: 'NEW_FAVORITES', tone: 'positive', count: li.gains.reduce((a, g) => a + g.gained, 0), amount: null, label: null, itemIds: li.gains.map((g) => g.itemId) });
   }
   if (refunds.missingReason.length) {
-    const ids = saleViews.filter((s) => refunds.missingReason.includes(s.sale.id)).map((s) => s.item.id);
+    // A set, not `includes` on every sale: sales × refunds without a reason (≈ 440 000 comparisons, 7 ms, on 10 000 articles).
+    const missing = new Set(refunds.missingReason);
+    const ids = saleViews.filter((s) => missing.has(s.sale.id)).map((s) => s.item.id);
     priorities.push({ code: 'REFUND_REASON', tone: 'info', count: ids.length, amount: null, label: null, itemIds: ids });
   }
   const markdownSteps = normalizeSteps(x.mdSteps ?? DEFAULT_MARKDOWN);
